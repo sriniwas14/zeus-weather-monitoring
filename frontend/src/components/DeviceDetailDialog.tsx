@@ -52,7 +52,7 @@ function mergeReadings(existing: SensorReading[], incoming: SensorReading[]): Se
   }
   return Array.from(map.values())
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-    .slice(0, 200)
+    .slice(0, 1000)
 }
 
 export function DeviceDetailDialog({ device, timeRange, onClose }: DeviceDetailDialogProps) {
@@ -89,7 +89,14 @@ export function DeviceDetailDialog({ device, timeRange, onClose }: DeviceDetailD
     setLoading(true)
     setError(null)
 
-    fetchDeviceReadings(deviceId, 200, timeRange, controller.signal)
+    const effectiveRange: TimeRangeFilter = timeRange?.from
+      ? timeRange
+      : {
+          ...timeRange,
+          from: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+        }
+
+    fetchDeviceReadings(deviceId, 1000, effectiveRange, controller.signal)
       .then((rows) => {
         setReadings((prev) => mergeReadings(prev, rows))
       })

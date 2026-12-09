@@ -56,6 +56,16 @@ func (c Config) OrderTopic() string {
 	return BuildTopic(c.MQTTNamespace, c.MQTTOrderTopic)
 }
 
+// WildcardConnectionTopic returns the namespaced wildcard topic for device connection events.
+func (c Config) WildcardConnectionTopic() string {
+	return BuildTopic(c.MQTTNamespace, "devices/+/connection")
+}
+
+// WildcardTemperatureTopic returns the namespaced wildcard topic for device telemetry events.
+func (c Config) WildcardTemperatureTopic() string {
+	return BuildTopic(c.MQTTNamespace, "devices/+/telemetry")
+}
+
 // BuildTopic joins an optional namespace and topic path with normalized slashes.
 func BuildTopic(namespace, topic string) string {
 	ns := strings.Trim(namespace, "/")

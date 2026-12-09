@@ -35,6 +35,12 @@ func TestLoadCustomNamespaceAndTopics(t *testing.T) {
 	if got := cfg.TemperatureTopic(); got != "plant-1/sensors/temperature" {
 		t.Fatalf("expected plant-1/sensors/temperature, got %q", got)
 	}
+	if got := cfg.WildcardTemperatureTopic(); got != "plant-1/devices/+/telemetry" {
+		t.Fatalf("expected plant-1/devices/+/telemetry, got %q", got)
+	}
+	if got := cfg.WildcardConnectionTopic(); got != "plant-1/devices/+/connection" {
+		t.Fatalf("expected plant-1/devices/+/connection, got %q", got)
+	}
 }
 
 func TestBuildTopicEmptyNamespace(t *testing.T) {

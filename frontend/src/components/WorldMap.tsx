@@ -162,7 +162,11 @@ function buildGeoJSON(
         }
       }
       const color = isOffline ? '#475569' : getTempColor(d.temperatureC)
-      const label = isOffline ? `☠ ${d.id}` : `${d.id} · ${d.temperatureC.toFixed(1)}°C`
+      const humidityBubble =
+        typeof d.humidityPct === 'number' ? ` · ${d.humidityPct.toFixed(1)}%` : ''
+      const label = isOffline
+        ? `☠ ${d.id}`
+        : `${d.id}\n${d.temperatureC.toFixed(1)}°C${humidityBubble}`
       const locationLabel = d.country ? `${d.locationName}, ${d.country}` : d.locationName
       const humidityText =
         typeof d.humidityPct === 'number' ? ` · ${d.humidityPct.toFixed(1)}% RH` : ''

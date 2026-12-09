@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -64,8 +65,11 @@ func main() {
 
 	connTopic := cfg.ConnectionTopic()
 	tempTopic := cfg.TemperatureTopic()
+	wildcardConnTopic := cfg.WildcardConnectionTopic()
+	wildcardTempTopic := cfg.WildcardTemperatureTopic()
+	topics := []string{wildcardConnTopic, wildcardTempTopic, connTopic, tempTopic}
 
-	mqttClient, err := mqtt.Connect(ctx, cfg.MQTTBroker, cfg.MQTTClient, func(ev *mosquitto.Event) {
+	mqttClient := mqtt.StartManaged(ctx, cfg.MQTTBroker, cfg.MQTTClient, topics, func(ev *mosquitto.Event) {
 		if ev.Err != nil {
 			logger.Error("mqtt event error", "error", ev.Err)
 			return
@@ -74,10 +78,10 @@ func main() {
 			return
 		}
 
-		switch ev.Topic {
-		case connTopic:
+		switch {
+		case ev.Topic == connTopic || strings.HasSuffix(ev.Topic, "/connection"):
 			logger.Info("mqtt connection event received", "topic", ev.Topic, "bytes", len(ev.Data))
-		case tempTopic:
+		case ev.Topic == tempTopic || strings.HasSuffix(ev.Topic, "/telemetry"):
 			if tempIngestor == nil {
 				logger.Warn("temperature message dropped: database unavailable", "topic", ev.Topic)
 				return
@@ -86,26 +90,14 @@ func main() {
 		default:
 			logger.Info("mqtt message received", "topic", ev.Topic, "bytes", len(ev.Data))
 		}
-	})
-	if err != nil {
-		logger.Warn("mqtt broker unavailable at startup", "error", err)
-	} else {
-		topics := []string{connTopic, tempTopic}
-		if subErr := mqtt.SubscribeAll(mqttClient, topics); subErr != nil {
-			logger.Warn("mqtt subscribe failed", "topics", topics, "error", subErr)
-		} else {
-			logger.Info("subscribed to mqtt topics", "topics", topics)
-		}
-	}
+	}, logger)
+	logger.Info("mqtt managed client started", "broker", cfg.MQTTBroker, "topics", topics)
 
 	mux := http.NewServeMux()
 	healthCtrl := controllers.NewHealthController(pool)
-	var orderPub controllers.CommandPublisher
-	if mqttClient != nil {
-		orderPub = &mqttOrderPublisher{
-			client: mqttClient,
-			topic:  cfg.OrderTopic(),
-		}
+	orderPub := &mqttOrderPublisher{
+		client: mqttClient,
+		topic:  cfg.OrderTopic(),
 	}
 	devicesCtrl := controllers.NewDevicesController(queryStore, orderPub)
 	liveCtrl := controllers.NewLiveController(liveHub)
@@ -158,7 +150,7 @@ func main() {
 }
 
 type mqttOrderPublisher struct {
-	client *mosquitto.Client
+	client *mqtt.ManagedClient
 	topic  string
 }
 
@@ -176,5 +168,5 @@ func (p *mqttOrderPublisher) PublishOrder(deviceID string, enabled bool) error {
 	if err != nil {
 		return err
 	}
-	return mqtt.Publish(p.client, p.topic, payload)
+	return p.client.Publish(p.topic, payload)
 }

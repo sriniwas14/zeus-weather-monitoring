@@ -53,27 +53,57 @@ type SensorState struct {
 	rng         *rand.Rand
 }
 
+// GeoBounds defines the latitude/longitude bounding box for simulated devices.
+type GeoBounds struct {
+	MinLat float64
+	MaxLat float64
+	MinLon float64
+	MaxLon float64
+}
+
+// DefaultGeoBounds returns global latitude/longitude bounds.
+func DefaultGeoBounds() GeoBounds {
+	return GeoBounds{
+		MinLat: -60.0,
+		MaxLat: 70.0,
+		MinLon: -180.0,
+		MaxLon: 180.0,
+	}
+}
+
 // NewRandomSensorState initializes a sensor at a random coordinate with random
 // starting temperature and humidity values.
 func NewRandomSensorState() *SensorState {
 	rng := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
-	return newSensorState(rng, rng)
+	return newSensorState(rng, rng, DefaultGeoBounds())
 }
 
 // NewDeterministicSensorState initializes a sensor whose coordinates and baseline
-// means are deterministically derived from deviceID so restarts stay at the same location.
+// means are deterministically derived from deviceID within DefaultGeoBounds.
 func NewDeterministicSensorState(deviceID string) *SensorState {
+	return NewDeterministicSensorStateInBounds(deviceID, DefaultGeoBounds())
+}
+
+// NewDeterministicSensorStateInBounds initializes a sensor whose coordinates and
+// baseline means are deterministically derived from deviceID within bounds.
+func NewDeterministicSensorStateInBounds(deviceID string, bounds GeoBounds) *SensorState {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(deviceID))
 	seed := h.Sum64()
 	locRng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	stepRng := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
-	return newSensorState(locRng, stepRng)
+	return newSensorState(locRng, stepRng, bounds)
 }
 
-func newSensorState(initRng, stepRng *rand.Rand) *SensorState {
-	lat := -60.0 + initRng.Float64()*130.0  // [-60, 70]
-	lon := -180.0 + initRng.Float64()*360.0 // [-180, 180]
+func newSensorState(initRng, stepRng *rand.Rand, bounds GeoBounds) *SensorState {
+	if bounds.MinLat > bounds.MaxLat {
+		bounds.MinLat, bounds.MaxLat = bounds.MaxLat, bounds.MinLat
+	}
+	if bounds.MinLon > bounds.MaxLon {
+		bounds.MinLon, bounds.MaxLon = bounds.MaxLon, bounds.MinLon
+	}
+	lat := bounds.MinLat + initRng.Float64()*(bounds.MaxLat-bounds.MinLat)
+	lon := bounds.MinLon + initRng.Float64()*(bounds.MaxLon-bounds.MinLon)
 
 	initTemp := 5.0 + initRng.Float64()*30.0 // [5, 35] °C
 	tempMean := initTemp + (initRng.Float64()-0.5)*4.0

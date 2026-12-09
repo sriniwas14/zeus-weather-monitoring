@@ -72,7 +72,12 @@ func main() {
 func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, deviceID string, wg *sync.WaitGroup) {
 	defer wg.Done()
 
-	state := sim.NewDeterministicSensorState(deviceID)
+	state := sim.NewDeterministicSensorStateInBounds(deviceID, sim.GeoBounds{
+		MinLat: cfg.GeoBounds.MinLat,
+		MaxLat: cfg.GeoBounds.MaxLat,
+		MinLon: cfg.GeoBounds.MinLon,
+		MaxLon: cfg.GeoBounds.MaxLon,
+	})
 	var enabled atomic.Bool
 	enabled.Store(true)
 
@@ -130,10 +135,10 @@ func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, devi
 	)
 
 	if err := registerDevice(client, cfg, deviceID, state); err != nil {
-		logger.Error("failed to register device", "device_id", deviceID, "topic", cfg.ConnectionTopic(), "error", err)
+		logger.Error("failed to register device", "device_id", deviceID, "topic", cfg.ConnectionTopicFor(deviceID), "error", err)
 		return
 	}
-	logger.Info("device registered", "device_id", deviceID, "topic", cfg.ConnectionTopic())
+	logger.Info("device registered", "device_id", deviceID, "topic", cfg.ConnectionTopicFor(deviceID))
 
 	ouTicker := time.NewTicker(1 * time.Second)
 	defer ouTicker.Stop()
@@ -153,7 +158,7 @@ func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, devi
 				continue
 			}
 			if err := publishReading(client, cfg, deviceID, state); err != nil {
-				logger.Warn("failed to publish temperature reading", "device_id", deviceID, "topic", cfg.TemperatureTopic(), "error", err)
+				logger.Warn("failed to publish temperature reading", "device_id", deviceID, "topic", cfg.TemperatureTopicFor(deviceID), "error", err)
 				continue
 			}
 			logger.Info("published reading",
@@ -187,7 +192,7 @@ func registerDevice(client mqtt.Client, cfg config.Config, deviceID string, stat
 			Longitude: round4(state.Longitude),
 		},
 	}
-	return publishJSON(client, cfg.ConnectionTopic(), payload)
+	return publishJSON(client, cfg.ConnectionTopicFor(deviceID), payload)
 }
 
 func publishReading(client mqtt.Client, cfg config.Config, deviceID string, state *sim.SensorState) error {
@@ -202,7 +207,7 @@ func publishReading(client mqtt.Client, cfg config.Config, deviceID string, stat
 			Longitude: round4(state.Longitude),
 		},
 	}
-	return publishJSON(client, cfg.TemperatureTopic(), payload)
+	return publishJSON(client, cfg.TemperatureTopicFor(deviceID), payload)
 }
 
 func publishJSON(client mqtt.Client, topic string, payload any) error {

@@ -9,6 +9,16 @@ import (
 	"time"
 )
 
+const MaxConcurrentSimulators = 5
+
+// GeoBounds defines the latitude/longitude bounding box for simulated devices.
+type GeoBounds struct {
+	MinLat float64
+	MaxLat float64
+	MinLon float64
+	MaxLon float64
+}
+
 // Config holds runtime configuration for the simulator runner.
 type Config struct {
 	MQTTBroker           string
@@ -20,6 +30,7 @@ type Config struct {
 	DeviceType           string
 	PingDuration         time.Duration
 	ConcurrentSimulators int
+	GeoBounds            GeoBounds
 }
 
 // Load reads .env (if present) and environment variables with defaults.
@@ -28,6 +39,20 @@ func Load() Config {
 
 	pingSeconds := getEnvInt("SIMMIULATOR_PING_DURATION", 5)
 	concurrent := getEnvInt("CONCURRENT_SIMMULATORS", 1)
+	if concurrent > MaxConcurrentSimulators {
+		concurrent = MaxConcurrentSimulators
+	}
+
+	minLat := getEnvFloat("GEO_MIN_LAT", -60.0)
+	maxLat := getEnvFloat("GEO_MAX_LAT", 70.0)
+	if minLat > maxLat {
+		minLat, maxLat = maxLat, minLat
+	}
+	minLon := getEnvFloat("GEO_MIN_LON", -180.0)
+	maxLon := getEnvFloat("GEO_MAX_LON", 180.0)
+	if minLon > maxLon {
+		minLon, maxLon = maxLon, minLon
+	}
 
 	return Config{
 		MQTTBroker:           getEnv("MQTT_BROKER", "tcp://127.0.0.1:1883"),
@@ -39,6 +64,12 @@ func Load() Config {
 		DeviceType:           getEnv("SIMMIULATOR_DEVICE_TYPE", "temperature-humidity-simulator"),
 		PingDuration:         time.Duration(pingSeconds) * time.Second,
 		ConcurrentSimulators: concurrent,
+		GeoBounds: GeoBounds{
+			MinLat: minLat,
+			MaxLat: maxLat,
+			MinLon: minLon,
+			MaxLon: maxLon,
+		},
 	}
 }
 
@@ -65,9 +96,31 @@ func (c Config) TemperatureTopic() string {
 	return BuildTopic(c.MQTTNamespace, c.MQTTTemperatureTopic)
 }
 
+// ConnectionTopicFor returns the namespaced per-device connection topic.
+func (c Config) ConnectionTopicFor(deviceID string) string {
+	return BuildTopic(c.MQTTNamespace, "devices/"+strings.Trim(deviceID, "/")+"/connection")
+}
+
+// TemperatureTopicFor returns the namespaced per-device telemetry topic.
+func (c Config) TemperatureTopicFor(deviceID string) string {
+	return BuildTopic(c.MQTTNamespace, "devices/"+strings.Trim(deviceID, "/")+"/telemetry")
+}
+
 // OrderTopic returns the full MQTT order/command topic.
 func (c Config) OrderTopic() string {
 	return BuildTopic(c.MQTTNamespace, c.MQTTOrderTopic)
+}
+
+func getEnvFloat(key string, fallback float64) float64 {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(val, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 // BuildTopic joins an optional namespace and topic path with normalized slashes.

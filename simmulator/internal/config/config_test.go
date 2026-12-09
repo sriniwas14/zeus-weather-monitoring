@@ -52,4 +52,21 @@ func TestLoadConcurrentAndPingOverrides(t *testing.T) {
 	if cfg.PingDuration != 5*time.Second || cfg.ConcurrentSimulators != 1 {
 		t.Fatalf("expected fallback defaults, got ping=%v concurrent=%d", cfg.PingDuration, cfg.ConcurrentSimulators)
 	}
+
+	t.Setenv("CONCURRENT_SIMMULATORS", "12")
+	t.Setenv("MQTT_NAMESPACE", "iot-assessment/test-user")
+	t.Setenv("GEO_MIN_LAT", "8.0")
+	t.Setenv("GEO_MAX_LAT", "37.0")
+	t.Setenv("GEO_MIN_LON", "68.0")
+	t.Setenv("GEO_MAX_LON", "97.0")
+	cfg = config.Load()
+	if cfg.ConcurrentSimulators != config.MaxConcurrentSimulators {
+		t.Fatalf("expected cap at %d, got %d", config.MaxConcurrentSimulators, cfg.ConcurrentSimulators)
+	}
+	if cfg.TemperatureTopicFor("sim-1") != "iot-assessment/test-user/devices/sim-1/telemetry" {
+		t.Fatalf("unexpected per-device telemetry topic: %q", cfg.TemperatureTopicFor("sim-1"))
+	}
+	if cfg.GeoBounds.MinLat != 8.0 || cfg.GeoBounds.MaxLat != 37.0 || cfg.GeoBounds.MinLon != 68.0 || cfg.GeoBounds.MaxLon != 97.0 {
+		t.Fatalf("unexpected geo bounds: %+v", cfg.GeoBounds)
+	}
 }

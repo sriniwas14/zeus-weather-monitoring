@@ -90,3 +90,21 @@ func TestDeterministicSensorStateCoordinates(t *testing.T) {
 		t.Fatalf("expected different coordinates for sim-1 and sim-2")
 	}
 }
+
+func TestDeterministicSensorStateInBounds(t *testing.T) {
+	bounds := sim.GeoBounds{
+		MinLat: 8.0,
+		MaxLat: 37.0,
+		MinLon: 68.0,
+		MaxLon: 97.0,
+	}
+	for _, id := range []string{"sim-1", "sim-2", "sim-3", "sim-4", "sim-5"} {
+		s := sim.NewDeterministicSensorStateInBounds(id, bounds)
+		if s.Latitude < bounds.MinLat || s.Latitude > bounds.MaxLat {
+			t.Fatalf("%s latitude %v out of [%v,%v]", id, s.Latitude, bounds.MinLat, bounds.MaxLat)
+		}
+		if s.Longitude < bounds.MinLon || s.Longitude > bounds.MaxLon {
+			t.Fatalf("%s longitude %v out of [%v,%v]", id, s.Longitude, bounds.MinLon, bounds.MaxLon)
+		}
+	}
+}
