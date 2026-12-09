@@ -1,5 +1,8 @@
+/// <reference types="vite/client" />
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import '@maplibre/maplibre-gl-leaflet'
 import type { Device } from '../types/device'
 
 export type Theme = 'light' | 'dark'
@@ -8,13 +11,17 @@ interface WorldMapProps {
   devices: Device[]
   focusedDeviceId: string | null
   selectedLocations: string[]
+  resetMapTrigger: number
   theme: Theme
   onSelectDevice: (deviceId: string) => void
 }
 
-const TILE_URLS: Record<Theme, string> = {
-  light: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-  dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim()
+const CARTO_QUERY = CARTO_API_KEY ? `?key=${encodeURIComponent(CARTO_API_KEY)}` : ''
+
+const STYLE_URLS: Record<Theme, string> = {
+  light: `https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json${CARTO_QUERY}`,
+  dark: `https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json${CARTO_QUERY}`,
 }
 
 function getTempBand(tempC: number): string {
@@ -28,12 +35,13 @@ export function WorldMap({
   devices,
   focusedDeviceId,
   selectedLocations,
+  resetMapTrigger,
   theme,
   onSelectDevice,
 }: WorldMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
-  const tileLayerRef = useRef<L.TileLayer | null>(null)
+  const glLayerRef = useRef<L.MaplibreGL | null>(null)
   const markersLayerRef = useRef<L.LayerGroup | null>(null)
   const prevSelectionLenRef = useRef<number>(0)
   const devicesRef = useRef<Device[]>(devices)
@@ -54,30 +62,28 @@ export function WorldMap({
 
     L.control.zoom({ position: 'bottomleft' }).addTo(map)
 
-    const tileLayer = L.tileLayer(TILE_URLS[theme], {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
-      maxZoom: 19,
+    const glLayer = L.maplibreGL({
+      style: STYLE_URLS[theme],
     }).addTo(map)
 
     const markersLayer = L.layerGroup().addTo(map)
 
     mapRef.current = map
-    tileLayerRef.current = tileLayer
+    glLayerRef.current = glLayer
     markersLayerRef.current = markersLayer
 
     return () => {
       map.remove()
       mapRef.current = null
-      tileLayerRef.current = null
+      glLayerRef.current = null
       markersLayerRef.current = null
     }
   }, [])
 
-  // Swap basemap tiles when theme changes
+  // Swap vector basemap style when theme changes
   useEffect(() => {
-    if (!tileLayerRef.current) return
-    tileLayerRef.current.setUrl(TILE_URLS[theme])
+    if (!glLayerRef.current) return
+    glLayerRef.current.getMaplibreMap().setStyle(STYLE_URLS[theme])
   }, [theme])
 
   // Render temperature markers
@@ -110,13 +116,14 @@ export function WorldMap({
         typeof device.humidityPct === 'number'
           ? ` · ${device.humidityPct.toFixed(1)}% RH`
           : ''
-      marker.bindPopup(
+      marker.bindTooltip(
         `<div class="map-popup">
           <div class="map-popup-loc">${locationLabel}</div>
           <div class="map-popup-meta">ID: <strong>${device.id}</strong></div>
           <div class="map-popup-temp">${device.temperatureC.toFixed(1)}°C${humidityLine}</div>
+          <div class="map-popup-hint">Click to show history</div>
         </div>`,
-        { closeButton: false, offset: [0, -8] },
+        { direction: 'top', offset: [0, -14], opacity: 0.96 },
       )
       marker.on('click', () => onSelectDevice(device.id))
       marker.addTo(layer)
@@ -146,6 +153,13 @@ export function WorldMap({
 
     prevSelectionLenRef.current = selectedLocations.length
   }, [selectedLocations, devices])
+
+  // Refocus map to show the whole world when requested
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || resetMapTrigger === 0) return
+    map.flyTo([20, 0], 2, { duration: 0.7 })
+  }, [resetMapTrigger])
 
   // Pan to focused device when clicked from sidebar
   useEffect(() => {

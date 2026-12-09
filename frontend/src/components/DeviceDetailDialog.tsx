@@ -17,7 +17,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { fetchDeviceReadings } from '../api/devices'
+import { fetchDeviceReadings, subscribeLiveReadings } from '../api/devices'
 import type { Device, SensorReading } from '../types/device'
 
 interface DeviceDetailDialogProps {
@@ -39,6 +39,19 @@ function formatDateTime(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleString()
+}
+
+function mergeReadings(existing: SensorReading[], incoming: SensorReading[]): SensorReading[] {
+  const map = new Map<string, SensorReading>()
+  for (const r of existing) {
+    map.set(`${r.updatedAt}:${r.sequenceNo}`, r)
+  }
+  for (const r of incoming) {
+    map.set(`${r.updatedAt}:${r.sequenceNo}`, r)
+  }
+  return Array.from(map.values())
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    .slice(0, 200)
 }
 
 export function DeviceDetailDialog({ device, onClose }: DeviceDetailDialogProps) {
@@ -71,12 +84,13 @@ export function DeviceDetailDialog({ device, onClose }: DeviceDetailDialogProps)
     }
 
     const controller = new AbortController()
+    setReadings([])
     setLoading(true)
     setError(null)
 
     fetchDeviceReadings(deviceId, 100, controller.signal)
       .then((rows) => {
-        setReadings(rows)
+        setReadings((prev) => mergeReadings(prev, rows))
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
@@ -89,32 +103,25 @@ export function DeviceDetailDialog({ device, onClose }: DeviceDetailDialogProps)
         }
       })
 
-    return () => controller.abort()
-  }, [deviceId])
-
-  // Append incoming live SSE updates for the currently open device
-  useEffect(() => {
-    if (!device || typeof device.humidityPct !== 'number') return
-
-    const seq = device.sequenceNo ?? 0
-    setReadings((prev) => {
-      const exists = prev.some(
-        (r) => r.updatedAt === device.updatedAt && r.sequenceNo === seq,
-      )
-      if (exists) return prev
-
+    const unsubscribe = subscribeLiveReadings((incoming) => {
+      if (typeof incoming.humidityPct !== 'number') return
       const nextPoint: SensorReading = {
-        id: device.id,
-        updatedAt: device.updatedAt,
-        sequenceNo: seq,
-        temperatureC: device.temperatureC,
-        humidityPct: device.humidityPct!,
-        lat: device.lat,
-        lng: device.lng,
+        id: incoming.id,
+        updatedAt: incoming.updatedAt,
+        sequenceNo: incoming.sequenceNo ?? 0,
+        temperatureC: incoming.temperatureC,
+        humidityPct: incoming.humidityPct,
+        lat: incoming.lat,
+        lng: incoming.lng,
       }
-      return [nextPoint, ...prev].slice(0, 200)
-    })
-  }, [device])
+      setReadings((prev) => mergeReadings(prev, [nextPoint]))
+    }, deviceId)
+
+    return () => {
+      controller.abort()
+      unsubscribe()
+    }
+  }, [deviceId])
 
   const chartData = useMemo(() => {
     return [...readings]

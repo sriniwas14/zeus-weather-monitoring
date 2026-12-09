@@ -87,8 +87,14 @@ export async function fetchActiveDevices(signal?: AbortSignal): Promise<Device[]
     .filter((d): d is Device => d !== null)
 }
 
-export function subscribeLiveReadings(onReading: (device: Device) => void): () => void {
-  const source = new EventSource(`${API_BASE}/api/live`)
+export function subscribeLiveReadings(
+  onReading: (device: Device) => void,
+  deviceId?: string,
+): () => void {
+  const url = deviceId
+    ? `${API_BASE}/api/live?device_id=${encodeURIComponent(deviceId)}`
+    : `${API_BASE}/api/live`
+  const source = new EventSource(url)
 
   const handleReading = (event: MessageEvent<string>) => {
     try {

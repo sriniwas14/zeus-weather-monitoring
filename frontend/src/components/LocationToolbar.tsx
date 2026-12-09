@@ -12,6 +12,7 @@ interface LocationToolbarProps {
   theme: Theme
   onToggleLocation: (locationName: string) => void
   onClearLocations: () => void
+  onResetMap: () => void
   onToggleTheme: () => void
 }
 
@@ -21,6 +22,7 @@ export function LocationToolbar({
   theme,
   onToggleLocation,
   onClearLocations,
+  onResetMap,
   onToggleTheme,
 }: LocationToolbarProps) {
   const [query, setQuery] = useState('')
@@ -151,35 +153,56 @@ export function LocationToolbar({
         )}
       </div>
 
-      <button
-        type="button"
-        className="theme-toggle"
-        onClick={onToggleTheme}
-        aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-        title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-      >
-        {theme === 'light' ? (
+      <div className="toolbar-right">
+        <button
+          type="button"
+          className="theme-toggle"
+          onClick={onResetMap}
+          aria-label="Show full world map"
+          title="Show full world map"
+        >
           <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.6" />
             <path
-              d="M16.5 12.2A6.8 6.8 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7Z"
+              d="M2.8 10h14.4M10 2.5c2.2 2.1 3.3 4.6 3.3 7.5S12.2 15.4 10 17.5M10 2.5C7.8 4.6 6.7 7.1 6.7 10s1.1 5.4 3.3 7.5"
               stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-            />
-          </svg>
-        ) : (
-          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <circle cx="10" cy="10" r="3.6" stroke="currentColor" strokeWidth="1.6" />
-            <path
-              d="M10 2.2v1.6M10 16.2v1.6M2.2 10h1.6M16.2 10h1.6M4.5 4.5l1.1 1.1M14.4 14.4l1.1 1.1M15.5 4.5l-1.1 1.1M5.6 14.4l-1.1 1.1"
-              stroke="currentColor"
-              strokeWidth="1.6"
+              strokeWidth="1.5"
               strokeLinecap="round"
             />
           </svg>
-        )}
-        <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
-      </button>
+          <span>Show Full Map</span>
+        </button>
+
+        <button
+          type="button"
+          className="theme-toggle"
+          onClick={onToggleTheme}
+          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+          title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+        >
+          {theme === 'light' ? (
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M16.5 12.2A6.8 6.8 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7Z"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.6" stroke="currentColor" strokeWidth="1.6" />
+              <path
+                d="M10 2.2v1.6M10 16.2v1.6M2.2 10h1.6M16.2 10h1.6M4.5 4.5l1.1 1.1M14.4 14.4l1.1 1.1M15.5 4.5l-1.1 1.1M5.6 14.4l-1.1 1.1"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+          )}
+          <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+        </button>
+      </div>
     </header>
   )
 }

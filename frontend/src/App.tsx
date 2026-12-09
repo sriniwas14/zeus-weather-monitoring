@@ -12,6 +12,7 @@ export function App() {
   const [selectedLocations, setSelectedLocations] = useState<string[]>([])
   const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null)
   const [dialogDeviceId, setDialogDeviceId] = useState<string | null>(null)
+  const [resetMapTrigger, setResetMapTrigger] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -97,6 +98,10 @@ export function App() {
         theme={theme}
         onToggleLocation={handleToggleLocation}
         onClearLocations={handleClearLocations}
+        onResetMap={() => {
+          setFocusedDeviceId(null)
+          setResetMapTrigger((n) => n + 1)
+        }}
         onToggleTheme={() =>
           setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))
         }
@@ -106,6 +111,7 @@ export function App() {
         devices={visibleDevices}
         focusedDeviceId={focusedDeviceId}
         selectedLocations={selectedLocations}
+        resetMapTrigger={resetMapTrigger}
         theme={theme}
         onSelectDevice={(id) => {
           setFocusedDeviceId(id)
@@ -116,7 +122,10 @@ export function App() {
       <DeviceSidebar
         devices={visibleDevices}
         focusedDeviceId={focusedDeviceId}
-        onSelectDevice={setFocusedDeviceId}
+        onSelectDevice={(id) => {
+          setFocusedDeviceId(id)
+          setDialogDeviceId(id)
+        }}
       />
 
       <DeviceDetailDialog
