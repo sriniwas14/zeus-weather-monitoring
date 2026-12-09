@@ -535,6 +535,21 @@ body,
   background: #dc2626;
 }
 
+.temp-marker.is-offline {
+  background: #475569;
+  opacity: 0.6;
+}
+
+.skull-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.device-card.is-offline {
+  opacity: 0.6;
+}
+
 /* Leaflet overrides */
 .leaflet-popup-content-wrapper {
   background: var(--surface-solid);

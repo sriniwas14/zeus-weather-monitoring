@@ -91,12 +91,29 @@ export function App() {
     }
   }, [timeRange.to])
 
-  const hasTimeFilter = Boolean(timeRange.from || timeRange.to)
+  useEffect(() => {
+    if (timeRange.to) return
 
-  const activeDevices = useMemo(
-    () => (hasTimeFilter ? devices : devices.filter((d) => d.status === 'active')),
-    [devices, hasTimeFilter],
-  )
+    const interval = window.setInterval(() => {
+      const cutoff = Date.now() - 60_000
+      setDevices((prev) => {
+        let changed = false
+        const next = prev.map((d) => {
+          const ts = new Date(d.updatedAt).getTime()
+          if (d.status === 'active' && !Number.isNaN(ts) && ts < cutoff) {
+            changed = true
+            return { ...d, status: 'offline' as const }
+          }
+          return d
+        })
+        return changed ? next : prev
+      })
+    }, 15_000)
+
+    return () => window.clearInterval(interval)
+  }, [timeRange.to])
+
+  const activeDevices = useMemo(() => devices, [devices])
 
   const locationOptions = useMemo(() => {
     const seen = new Set<string>()

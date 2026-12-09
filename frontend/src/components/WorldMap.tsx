@@ -33,6 +33,8 @@ function getTempBand(tempC: number): string {
   return 'temp-hot'
 }
 
+const SKULL_SVG = `<svg class="skull-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C7.03 2 3 5.8 3 10.5c0 2.9 1.54 5.45 3.9 6.98V20a1 1 0 0 0 1 1h1.5v-2h1.5v2h2.2v-2h1.5v2H16a1 1 0 0 0 1-1v-2.52C19.46 15.95 21 13.4 21 10.5 21 5.8 16.97 2 12 2Zm-3.25 10.5a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Zm6.5 0a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Z"/></svg>`
+
 export function WorldMap({
   devices,
   focusedDeviceId,
@@ -118,17 +120,25 @@ export function WorldMap({
 
     devices.forEach((device) => {
       const isFocused = device.id === focusedDeviceId
-      const isPulsing = Boolean(pulsingDevices[device.id])
-      const band = getTempBand(device.temperatureC)
+      const isOffline = device.status === 'offline'
+      const isPulsing = !isOffline && Boolean(pulsingDevices[device.id])
+      const band = isOffline ? 'is-offline' : getTempBand(device.temperatureC)
 
       const wrapper = document.createElement('div')
       wrapper.className = 'temp-marker-wrapper'
-      wrapper.innerHTML = `
-        <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''} ${isPulsing ? 'is-pulsing' : ''}">
-          <span class="temp-marker-dot"></span>
-          <span class="temp-marker-val">${device.temperatureC.toFixed(1)}°C</span>
-        </div>
-      `
+      wrapper.innerHTML = isOffline
+        ? `
+          <div class="temp-marker is-offline ${isFocused ? 'is-focused' : ''}">
+            ${SKULL_SVG}
+            <span class="temp-marker-val">${device.id}</span>
+          </div>
+        `
+        : `
+          <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''} ${isPulsing ? 'is-pulsing' : ''}">
+            <span class="temp-marker-dot"></span>
+            <span class="temp-marker-val">${device.temperatureC.toFixed(1)}°C</span>
+          </div>
+        `
 
       const locationLabel = device.country
         ? `${device.locationName}, ${device.country}`

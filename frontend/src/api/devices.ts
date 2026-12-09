@@ -93,10 +93,6 @@ export async function fetchActiveDevices(
   signal?: AbortSignal,
 ): Promise<Device[]> {
   const params = new URLSearchParams()
-  const hasTimeFilter = Boolean(range?.from || range?.to)
-  if (!hasTimeFilter) {
-    params.set('status', 'active')
-  }
   if (range?.from) {
     params.set('from', range.from)
   }

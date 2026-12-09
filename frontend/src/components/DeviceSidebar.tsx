@@ -31,16 +31,28 @@ export function DeviceSidebar({
         ) : (
           devices.map((device) => {
             const isFocused = device.id === focusedDeviceId
+            const isOffline = device.status === 'offline'
             return (
               <button
                 key={device.id}
                 type="button"
-                className={`device-card ${isFocused ? 'is-focused' : ''}`}
+                className={`device-card ${isFocused ? 'is-focused' : ''} ${isOffline ? 'is-offline' : ''}`}
                 onClick={() => onSelectDevice(device.id)}
               >
                 <div className="device-card-top">
                   <span className="device-id">
-                    <span className="device-status-dot" />
+                    {isOffline ? (
+                      <svg
+                        className="skull-icon"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 2C7.03 2 3 5.8 3 10.5c0 2.9 1.54 5.45 3.9 6.98V20a1 1 0 0 0 1 1h1.5v-2h1.5v2h2.2v-2h1.5v2H16a1 1 0 0 0 1-1v-2.52C19.46 15.95 21 13.4 21 10.5 21 5.8 16.97 2 12 2Zm-3.25 10.5a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Zm6.5 0a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Z" />
+                      </svg>
+                    ) : (
+                      <span className="device-status-dot" />
+                    )}
                     {device.id}
                   </span>
                   <span className={`device-temp ${getTempTone(device.temperatureC)}`}>
