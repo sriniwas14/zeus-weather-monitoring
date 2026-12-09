@@ -1,0 +1,162 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"math"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/zeus-monitoring/simmulator/internal/config"
+	"github.com/zeus-monitoring/simmulator/internal/sim"
+)
+
+type locationPayload struct {
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+
+type registrationPayload struct {
+	DeviceID   string          `json:"device_id"`
+	DeviceType string          `json:"device_type"`
+	Event      string          `json:"event"`
+	Timestamp  time.Time       `json:"timestamp"`
+	Location   locationPayload `json:"location"`
+}
+
+type temperaturePayload struct {
+	DeviceID     string          `json:"device_id"`
+	Timestamp    time.Time       `json:"timestamp"`
+	SequenceNo   int64           `json:"sequence_no"`
+	TemperatureC float64         `json:"temperature_c"`
+	HumidityPct  float64         `json:"humidity_pct"`
+	Location     locationPayload `json:"location"`
+}
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg := config.Load()
+	state := sim.NewRandomSensorState()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	opts := mqtt.NewClientOptions().
+		AddBroker(cfg.MQTTBroker).
+		SetClientID(cfg.DeviceID).
+		SetAutoReconnect(true).
+		SetConnectRetry(true).
+		SetConnectRetryInterval(2 * time.Second).
+		SetKeepAlive(30 * time.Second)
+
+	client := mqtt.NewClient(opts)
+	if err := connectWithContext(ctx, client); err != nil {
+		logger.Error("failed to connect to mqtt broker", "broker", cfg.MQTTBroker, "error", err)
+		os.Exit(1)
+	}
+	defer client.Disconnect(250)
+
+	logger.Info("simulator connected",
+		"device_id", cfg.DeviceID,
+		"broker", cfg.MQTTBroker,
+		"ping_duration", cfg.PingDuration.String(),
+		"latitude", round4(state.Latitude),
+		"longitude", round4(state.Longitude),
+		"initial_temp_c", round2(state.Temperature.Value),
+		"initial_humidity_pct", round2(state.Humidity.Value),
+	)
+
+	if err := registerDevice(client, cfg, state); err != nil {
+		logger.Error("failed to register device", "topic", cfg.ConnectionTopic(), "error", err)
+		os.Exit(1)
+	}
+	logger.Info("device registered", "device_id", cfg.DeviceID, "topic", cfg.ConnectionTopic())
+
+	ouTicker := time.NewTicker(1 * time.Second)
+	defer ouTicker.Stop()
+
+	pingTicker := time.NewTicker(cfg.PingDuration)
+	defer pingTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("shutting down simulator", "device_id", cfg.DeviceID)
+			return
+		case <-ouTicker.C:
+			state.Tick()
+		case <-pingTicker.C:
+			if err := publishReading(client, cfg, state); err != nil {
+				logger.Warn("failed to publish temperature reading", "topic", cfg.TemperatureTopic(), "error", err)
+				continue
+			}
+			logger.Info("published reading",
+				"device_id", cfg.DeviceID,
+				"sequence_no", state.SequenceNo,
+				"temperature_c", round2(state.Temperature.Value),
+				"humidity_pct", round2(state.Humidity.Value),
+			)
+		}
+	}
+}
+
+func connectWithContext(ctx context.Context, client mqtt.Client) error {
+	tok := client.Connect()
+	for !tok.WaitTimeout(250 * time.Millisecond) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return tok.Error()
+}
+
+func registerDevice(client mqtt.Client, cfg config.Config, state *sim.SensorState) error {
+	payload := registrationPayload{
+		DeviceID:   cfg.DeviceID,
+		DeviceType: cfg.DeviceType,
+		Event:      "register",
+		Timestamp:  time.Now().UTC(),
+		Location: locationPayload{
+			Latitude:  round4(state.Latitude),
+			Longitude: round4(state.Longitude),
+		},
+	}
+	return publishJSON(client, cfg.ConnectionTopic(), payload)
+}
+
+func publishReading(client mqtt.Client, cfg config.Config, state *sim.SensorState) error {
+	payload := temperaturePayload{
+		DeviceID:     cfg.DeviceID,
+		Timestamp:    time.Now().UTC(),
+		SequenceNo:   state.NextSequence(),
+		TemperatureC: round2(state.Temperature.Value),
+		HumidityPct:  round2(state.Humidity.Value),
+		Location: locationPayload{
+			Latitude:  round4(state.Latitude),
+			Longitude: round4(state.Longitude),
+		},
+	}
+	return publishJSON(client, cfg.TemperatureTopic(), payload)
+}
+
+func publishJSON(client mqtt.Client, topic string, payload any) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	tok := client.Publish(topic, 1, false, data)
+	tok.Wait()
+	return tok.Error()
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+func round4(v float64) float64 {
+	return math.Round(v*10000) / 10000
+}

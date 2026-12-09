@@ -1,0 +1,185 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Theme } from './WorldMap'
+
+export interface LocationOption {
+  locationName: string
+  country: string
+}
+
+interface LocationToolbarProps {
+  locations: LocationOption[]
+  selectedLocations: string[]
+  theme: Theme
+  onToggleLocation: (locationName: string) => void
+  onClearLocations: () => void
+  onToggleTheme: () => void
+}
+
+export function LocationToolbar({
+  locations,
+  selectedLocations,
+  theme,
+  onToggleLocation,
+  onClearLocations,
+  onToggleTheme,
+}: LocationToolbarProps) {
+  const [query, setQuery] = useState('')
+  const [isOpen, setIsOpen] = useState(false)
+  const searchBoxRef = useRef<HTMLDivElement | null>(null)
+
+  const filteredLocations = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return locations
+    return locations.filter(
+      (loc) =>
+        loc.locationName.toLowerCase().includes(q) ||
+        loc.country.toLowerCase().includes(q),
+    )
+  }, [locations, query])
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setIsOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    return () => document.removeEventListener('mousedown', handleOutsideClick)
+  }, [])
+
+  return (
+    <header className="top-toolbar">
+      <div className="toolbar-left">
+        <div className="brand-badge">
+          <span className="brand-dot" />
+          <span className="brand-name">Zeus</span>
+        </div>
+
+        <div className="location-search" ref={searchBoxRef}>
+          <div className="search-input-wrap">
+            <svg
+              className="search-icon"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M14.5 14.5L18 18M16.5 9.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+            <input
+              type="text"
+              className="search-input"
+              placeholder="Search locations..."
+              value={query}
+              onFocus={() => setIsOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setIsOpen(true)
+              }}
+              aria-label="Search locations"
+            />
+            {selectedLocations.length > 0 && (
+              <button
+                type="button"
+                className="clear-btn"
+                onClick={onClearLocations}
+              >
+                Clear ({selectedLocations.length})
+              </button>
+            )}
+          </div>
+
+          {isOpen && (
+            <div className="search-dropdown" role="listbox" aria-multiselectable="true">
+              {filteredLocations.length === 0 ? (
+                <div className="dropdown-empty">No matching locations</div>
+              ) : (
+                filteredLocations.map((loc) => {
+                  const selected = selectedLocations.includes(loc.locationName)
+                  return (
+                    <button
+                      key={loc.locationName}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={`dropdown-item ${selected ? 'is-selected' : ''}`}
+                      onClick={() => onToggleLocation(loc.locationName)}
+                    >
+                      <span className={`checkbox-box ${selected ? 'is-checked' : ''}`}>
+                        {selected && (
+                          <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                            <path
+                              d="M2.5 6.2 5 8.7 9.5 3.5"
+                              stroke="currentColor"
+                              strokeWidth="1.8"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        )}
+                      </span>
+                      <span className="dropdown-loc-name">{loc.locationName}</span>
+                      <span className="dropdown-country">{loc.country}</span>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          )}
+        </div>
+
+        {selectedLocations.length > 0 && (
+          <div className="selected-chips" aria-label="Selected locations">
+            {selectedLocations.map((loc) => (
+              <span key={loc} className="location-chip">
+                {loc}
+                <button
+                  type="button"
+                  className="chip-remove"
+                  onClick={() => onToggleLocation(loc)}
+                  aria-label={`Remove ${loc}`}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        className="theme-toggle"
+        onClick={onToggleTheme}
+        aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+        title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+      >
+        {theme === 'light' ? (
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M16.5 12.2A6.8 6.8 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7Z"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="3.6" stroke="currentColor" strokeWidth="1.6" />
+            <path
+              d="M10 2.2v1.6M10 16.2v1.6M2.2 10h1.6M16.2 10h1.6M4.5 4.5l1.1 1.1M14.4 14.4l1.1 1.1M15.5 4.5l-1.1 1.1M5.6 14.4l-1.1 1.1"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+        )}
+        <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+      </button>
+    </header>
+  )
+}

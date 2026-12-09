@@ -1,0 +1,79 @@
+package sim_test
+
+import (
+	"math"
+	"math/rand/v2"
+	"testing"
+
+	"github.com/zeus-monitoring/simmulator/internal/sim"
+)
+
+func TestNewRandomSensorStateBounds(t *testing.T) {
+	s := sim.NewRandomSensorState()
+
+	if s.Latitude < -60 || s.Latitude > 70 {
+		t.Fatalf("latitude out of bounds: %v", s.Latitude)
+	}
+	if s.Longitude < -180 || s.Longitude > 180 {
+		t.Fatalf("longitude out of bounds: %v", s.Longitude)
+	}
+	if s.Temperature.Value < 5 || s.Temperature.Value > 35 {
+		t.Fatalf("initial temperature out of bounds: %v", s.Temperature.Value)
+	}
+	if s.Humidity.Value < 25 || s.Humidity.Value > 85 {
+		t.Fatalf("initial humidity out of bounds: %v", s.Humidity.Value)
+	}
+}
+
+func TestOUProcessMeanReversionAndClamping(t *testing.T) {
+	rng := rand.New(rand.NewPCG(42, 99))
+	p := sim.OUProcess{
+		Value: 35.0,
+		Mean:  20.0,
+		Theta: 0.2,
+		Sigma: 0.0,
+		Min:   0.0,
+		Max:   40.0,
+	}
+
+	prev := p.Value
+	for i := 0; i < 20; i++ {
+		next := p.Step(1.0, rng)
+		if next >= prev {
+			t.Fatalf("expected deterministic reversion toward mean 20.0: prev=%v next=%v", prev, next)
+		}
+		prev = next
+	}
+
+	// Verify clamping with large volatility.
+	noisy := sim.OUProcess{
+		Value: 50.0,
+		Mean:  50.0,
+		Theta: 0.1,
+		Sigma: 500.0,
+		Min:   0.0,
+		Max:   100.0,
+	}
+	for i := 0; i < 100; i++ {
+		v := noisy.Step(1.0, rng)
+		if math.IsNaN(v) || v < 0.0 || v > 100.0 {
+			t.Fatalf("value escaped clamp bounds [0,100]: %v", v)
+		}
+	}
+}
+
+func TestSensorStateTickAndSequence(t *testing.T) {
+	s := sim.NewRandomSensorState()
+	for i := 0; i < 10; i++ {
+		s.Tick()
+	}
+	if s.Humidity.Value < 0 || s.Humidity.Value > 100 {
+		t.Fatalf("humidity out of [0,100]: %v", s.Humidity.Value)
+	}
+	if got := s.NextSequence(); got != 1 {
+		t.Fatalf("expected sequence 1, got %d", got)
+	}
+	if got := s.NextSequence(); got != 2 {
+		t.Fatalf("expected sequence 2, got %d", got)
+	}
+}

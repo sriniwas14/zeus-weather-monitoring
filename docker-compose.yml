@@ -16,14 +16,15 @@ services:
       retries: 10
 
   mosquitto:
-    image: eclipse-mosquitto:2
+    build:
+      context: ./mosquitto
+      dockerfile: Dockerfile
     container_name: zeus-mosquitto
     restart: unless-stopped
     ports:
       - "${MQTT_PORT:-1883}:1883"
       - "${MQTT_WS_PORT:-9001}:9001"
     volumes:
-      - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto_data:/mosquitto/data
       - mosquitto_log:/mosquitto/log
 
@@ -62,6 +63,21 @@ services:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
     depends_on:
+      backend:
+        condition: service_started
+
+  simmulator:
+    build:
+      context: ./simmulator
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    deploy:
+      replicas: ${CONCURRENT_SIMMULATORS:-1}
+    depends_on:
+      mosquitto:
+        condition: service_started
       backend:
         condition: service_started
 

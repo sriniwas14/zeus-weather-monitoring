@@ -3,6 +3,7 @@ package mqtt
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mutablelogic/go-mosquitto/pkg/mosquitto"
@@ -10,7 +11,9 @@ import (
 
 // Connect initializes a go-mosquitto client with the provided broker and client ID.
 func Connect(ctx context.Context, broker, clientID string, handler mosquitto.EventFunc) (*mosquitto.Client, error) {
-	cfg := mosquitto.NewConfigWithBroker(broker).
+	host := strings.TrimPrefix(broker, "tcp://")
+	host = strings.TrimPrefix(host, "mqtt://")
+	cfg := mosquitto.NewConfigWithBroker(host).
 		WithClientId(clientID).
 		WithKeepalive(30 * time.Second).
 		WithCallback(handler)

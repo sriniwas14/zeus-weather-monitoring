@@ -2,7 +2,9 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds runtime configuration for the backend service.
@@ -14,6 +16,10 @@ type Config struct {
 	MQTTNamespace        string
 	MQTTConnectionTopic  string
 	MQTTTemperatureTopic string
+	IngestWorkers        int
+	IngestQueueSize      int
+	IngestBatchSize      int
+	IngestFlushInterval  time.Duration
 }
 
 // Load reads configuration from environment variables with local defaults.
@@ -26,6 +32,10 @@ func Load() Config {
 		MQTTNamespace:        getEnv("MQTT_NAMESPACE", "zeus"),
 		MQTTConnectionTopic:  getEnv("MQTT_CONNECTION_TOPIC", "connection"),
 		MQTTTemperatureTopic: getEnv("MQTT_TEMPERATURE_TOPIC", "temperature"),
+		IngestWorkers:        getEnvInt("INGEST_WORKERS", 4),
+		IngestQueueSize:      getEnvInt("INGEST_QUEUE_SIZE", 4096),
+		IngestBatchSize:      getEnvInt("INGEST_BATCH_SIZE", 500),
+		IngestFlushInterval:  getEnvDuration("INGEST_FLUSH_INTERVAL", 200*time.Millisecond),
 	}
 }
 
@@ -57,4 +67,28 @@ func getEnv(key, fallback string) string {
 		return val
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(val)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func getEnvDuration(key string, fallback time.Duration) time.Duration {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(val)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
 }
