@@ -19,18 +19,20 @@ CMD ["air", "-c", ".air.toml"]
 FROM dev AS builder
 
 COPY . .
-RUN CGO_ENABLED=1 go build -o /app/server ./cmd/main.go
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /app/server ./cmd/main.go
 
 FROM debian:bookworm-slim AS prod
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libmosquitto1 \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --no-create-home --uid 10001 appuser
 
 WORKDIR /app
-COPY --from=builder /app/server /app/server
+COPY --from=builder --chown=appuser:appuser /app/server /app/server
 
+USER appuser
 EXPOSE 8080
 
 CMD ["/app/server"]

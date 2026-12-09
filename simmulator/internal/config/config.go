@@ -2,15 +2,14 @@ package config
 
 import (
 	"bufio"
-	"crypto/rand"
-	"encoding/hex"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Config holds runtime configuration for a simulator instance.
+// Config holds runtime configuration for the simulator runner.
 type Config struct {
 	MQTTBroker           string
 	MQTTNamespace        string
@@ -19,28 +18,39 @@ type Config struct {
 	DeviceID             string
 	DeviceType           string
 	PingDuration         time.Duration
+	ConcurrentSimulators int
 }
 
 // Load reads .env (if present) and environment variables with defaults.
 func Load() Config {
 	loadDotEnvIfPresent(".env", "../.env")
 
-	deviceID := getEnv("SIMMIULATOR_DEVICE_ID", "")
-	if deviceID == "" {
-		deviceID = randomDeviceID()
-	}
-
 	pingSeconds := getEnvInt("SIMMIULATOR_PING_DURATION", 5)
+	concurrent := getEnvInt("CONCURRENT_SIMMULATORS", 1)
 
 	return Config{
 		MQTTBroker:           getEnv("MQTT_BROKER", "tcp://127.0.0.1:1883"),
 		MQTTNamespace:        getEnv("MQTT_NAMESPACE", "zeus"),
 		MQTTConnectionTopic:  getEnv("MQTT_CONNECTION_TOPIC", "connection"),
 		MQTTTemperatureTopic: getEnv("MQTT_TEMPERATURE_TOPIC", "temperature"),
-		DeviceID:             deviceID,
+		DeviceID:             getEnv("SIMMIULATOR_DEVICE_ID", ""),
 		DeviceType:           getEnv("SIMMIULATOR_DEVICE_TYPE", "temperature-humidity-simulator"),
 		PingDuration:         time.Duration(pingSeconds) * time.Second,
+		ConcurrentSimulators: concurrent,
 	}
+}
+
+// DeviceIDs returns deterministic, persistent device IDs (sim-1 .. sim-N).
+// If SIMMIULATOR_DEVICE_ID is explicitly set and ConcurrentSimulators == 1, it is used.
+func (c Config) DeviceIDs() []string {
+	if c.ConcurrentSimulators <= 1 && c.DeviceID != "" {
+		return []string{c.DeviceID}
+	}
+	ids := make([]string, c.ConcurrentSimulators)
+	for i := 0; i < c.ConcurrentSimulators; i++ {
+		ids[i] = fmt.Sprintf("sim-%d", i+1)
+	}
+	return ids
 }
 
 // ConnectionTopic returns the full MQTT connection/registration topic.
@@ -64,14 +74,6 @@ func BuildTopic(namespace, topic string) string {
 		return ns
 	}
 	return ns + "/" + t
-}
-
-func randomDeviceID() string {
-	buf := make([]byte, 4)
-	if _, err := rand.Read(buf); err != nil {
-		return "sim-default"
-	}
-	return "sim-" + hex.EncodeToString(buf)
 }
 
 func getEnv(key, fallback string) string {

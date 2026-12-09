@@ -1,0 +1,19 @@
+services:
+  backend:
+    build:
+      target: prod
+    volumes: !reset []
+
+  frontend:
+    build:
+      target: prod
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8080}
+        VITE_CARTO_API_KEY: ${VITE_CARTO_API_KEY:-}
+    ports: !override
+      - "${FRONTEND_PORT:-5173}:80"
+    volumes: !reset []
+    deploy:
+      resources:
+        limits:
+          memory: 128M

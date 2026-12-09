@@ -1,31 +1,56 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fetchActiveDevices, subscribeLiveReadings } from './api/devices'
+import { fetchActiveDevices, subscribeLiveReadings, type TimeRangeFilter } from './api/devices'
 import { DeviceDetailDialog } from './components/DeviceDetailDialog'
 import { DeviceSidebar } from './components/DeviceSidebar'
 import { LocationToolbar } from './components/LocationToolbar'
-import { WorldMap, type Theme } from './components/WorldMap'
+import { WorldMap, type MapProjection, type Theme } from './components/WorldMap'
 import type { Device } from './types/device'
 
 export function App() {
   const [theme, setTheme] = useState<Theme>('light')
+  const [projection, setProjection] = useState<MapProjection>('mercator')
   const [devices, setDevices] = useState<Device[]>([])
   const [selectedLocations, setSelectedLocations] = useState<string[]>([])
   const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null)
   const [dialogDeviceId, setDialogDeviceId] = useState<string | null>(null)
   const [resetMapTrigger, setResetMapTrigger] = useState(0)
+  const [fromTime, setFromTime] = useState('')
+  const [toTime, setToTime] = useState('')
+  const [activePreset, setActivePreset] = useState<string | null>(null)
+
+  const timeRange = useMemo<TimeRangeFilter>(() => {
+    const range: TimeRangeFilter = {}
+    if (fromTime) {
+      const d = new Date(fromTime)
+      if (!Number.isNaN(d.getTime())) range.from = d.toISOString()
+    }
+    if (toTime) {
+      const d = new Date(toTime)
+      if (!Number.isNaN(d.getTime())) range.to = d.toISOString()
+    }
+    return range
+  }, [fromTime, toTime])
 
   useEffect(() => {
     const controller = new AbortController()
 
-    fetchActiveDevices(controller.signal)
+    fetchActiveDevices(timeRange, controller.signal)
       .then((initial) => {
         setDevices(initial)
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
-          console.error('Failed to load initial devices:', err)
+          console.error('Failed to load devices:', err)
         }
       })
+
+    return () => {
+      controller.abort()
+    }
+  }, [timeRange])
+
+  useEffect(() => {
+    if (timeRange.to) return
 
     const unsubscribe = subscribeLiveReadings((incoming) => {
       setDevices((prev) => {
@@ -40,14 +65,15 @@ export function App() {
     })
 
     return () => {
-      controller.abort()
       unsubscribe()
     }
-  }, [])
+  }, [timeRange.to])
+
+  const hasTimeFilter = Boolean(timeRange.from || timeRange.to)
 
   const activeDevices = useMemo(
-    () => devices.filter((d) => d.status === 'active'),
-    [devices],
+    () => (hasTimeFilter ? devices : devices.filter((d) => d.status === 'active')),
+    [devices, hasTimeFilter],
   )
 
   const locationOptions = useMemo(() => {
@@ -95,13 +121,38 @@ export function App() {
       <LocationToolbar
         locations={locationOptions}
         selectedLocations={selectedLocations}
+        fromTime={fromTime}
+        toTime={toTime}
+        activePreset={activePreset}
         theme={theme}
+        projection={projection}
         onToggleLocation={handleToggleLocation}
         onClearLocations={handleClearLocations}
+        onFromChange={(val) => {
+          setActivePreset(null)
+          setFromTime(val)
+        }}
+        onToChange={(val) => {
+          setActivePreset(null)
+          setToTime(val)
+        }}
+        onSelectPreset={(presetKey, fromLocal) => {
+          setActivePreset(presetKey)
+          setFromTime(fromLocal)
+          setToTime('')
+        }}
+        onClearTime={() => {
+          setActivePreset(null)
+          setFromTime('')
+          setToTime('')
+        }}
         onResetMap={() => {
           setFocusedDeviceId(null)
           setResetMapTrigger((n) => n + 1)
         }}
+        onToggleProjection={() =>
+          setProjection((prev) => (prev === 'globe' ? 'mercator' : 'globe'))
+        }
         onToggleTheme={() =>
           setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))
         }
@@ -113,6 +164,7 @@ export function App() {
         selectedLocations={selectedLocations}
         resetMapTrigger={resetMapTrigger}
         theme={theme}
+        projection={projection}
         onSelectDevice={(id) => {
           setFocusedDeviceId(id)
           setDialogDeviceId(id)
@@ -130,6 +182,7 @@ export function App() {
 
       <DeviceDetailDialog
         device={dialogDevice}
+        timeRange={timeRange}
         onClose={() => setDialogDeviceId(null)}
       />
     </div>

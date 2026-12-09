@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,14 +41,35 @@ type temperaturePayload struct {
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg := config.Load()
-	state := sim.NewRandomSensorState()
+	deviceIDs := cfg.DeviceIDs()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	logger.Info("starting simulator pool",
+		"count", len(deviceIDs),
+		"devices", deviceIDs,
+		"ping_duration", cfg.PingDuration.String(),
+	)
+
+	var wg sync.WaitGroup
+	for _, deviceID := range deviceIDs {
+		wg.Add(1)
+		go runDevice(ctx, logger, cfg, deviceID, &wg)
+	}
+
+	wg.Wait()
+	logger.Info("all simulators stopped")
+}
+
+func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, deviceID string, wg *sync.WaitGroup) {
+	defer wg.Done()
+
+	state := sim.NewDeterministicSensorState(deviceID)
+
 	opts := mqtt.NewClientOptions().
 		AddBroker(cfg.MQTTBroker).
-		SetClientID(cfg.DeviceID).
+		SetClientID(deviceID).
 		SetAutoReconnect(true).
 		SetConnectRetry(true).
 		SetConnectRetryInterval(2 * time.Second).
@@ -55,13 +77,15 @@ func main() {
 
 	client := mqtt.NewClient(opts)
 	if err := connectWithContext(ctx, client); err != nil {
-		logger.Error("failed to connect to mqtt broker", "broker", cfg.MQTTBroker, "error", err)
-		os.Exit(1)
+		if ctx.Err() == nil {
+			logger.Error("failed to connect to mqtt broker", "device_id", deviceID, "broker", cfg.MQTTBroker, "error", err)
+		}
+		return
 	}
 	defer client.Disconnect(250)
 
 	logger.Info("simulator connected",
-		"device_id", cfg.DeviceID,
+		"device_id", deviceID,
 		"broker", cfg.MQTTBroker,
 		"ping_duration", cfg.PingDuration.String(),
 		"latitude", round4(state.Latitude),
@@ -70,11 +94,11 @@ func main() {
 		"initial_humidity_pct", round2(state.Humidity.Value),
 	)
 
-	if err := registerDevice(client, cfg, state); err != nil {
-		logger.Error("failed to register device", "topic", cfg.ConnectionTopic(), "error", err)
-		os.Exit(1)
+	if err := registerDevice(client, cfg, deviceID, state); err != nil {
+		logger.Error("failed to register device", "device_id", deviceID, "topic", cfg.ConnectionTopic(), "error", err)
+		return
 	}
-	logger.Info("device registered", "device_id", cfg.DeviceID, "topic", cfg.ConnectionTopic())
+	logger.Info("device registered", "device_id", deviceID, "topic", cfg.ConnectionTopic())
 
 	ouTicker := time.NewTicker(1 * time.Second)
 	defer ouTicker.Stop()
@@ -85,17 +109,17 @@ func main() {
 	for {
 		select {
 		case <-ctx.Done():
-			logger.Info("shutting down simulator", "device_id", cfg.DeviceID)
+			logger.Info("shutting down simulator", "device_id", deviceID)
 			return
 		case <-ouTicker.C:
 			state.Tick()
 		case <-pingTicker.C:
-			if err := publishReading(client, cfg, state); err != nil {
-				logger.Warn("failed to publish temperature reading", "topic", cfg.TemperatureTopic(), "error", err)
+			if err := publishReading(client, cfg, deviceID, state); err != nil {
+				logger.Warn("failed to publish temperature reading", "device_id", deviceID, "topic", cfg.TemperatureTopic(), "error", err)
 				continue
 			}
 			logger.Info("published reading",
-				"device_id", cfg.DeviceID,
+				"device_id", deviceID,
 				"sequence_no", state.SequenceNo,
 				"temperature_c", round2(state.Temperature.Value),
 				"humidity_pct", round2(state.Humidity.Value),
@@ -114,9 +138,9 @@ func connectWithContext(ctx context.Context, client mqtt.Client) error {
 	return tok.Error()
 }
 
-func registerDevice(client mqtt.Client, cfg config.Config, state *sim.SensorState) error {
+func registerDevice(client mqtt.Client, cfg config.Config, deviceID string, state *sim.SensorState) error {
 	payload := registrationPayload{
-		DeviceID:   cfg.DeviceID,
+		DeviceID:   deviceID,
 		DeviceType: cfg.DeviceType,
 		Event:      "register",
 		Timestamp:  time.Now().UTC(),
@@ -128,9 +152,9 @@ func registerDevice(client mqtt.Client, cfg config.Config, state *sim.SensorStat
 	return publishJSON(client, cfg.ConnectionTopic(), payload)
 }
 
-func publishReading(client mqtt.Client, cfg config.Config, state *sim.SensorState) error {
+func publishReading(client mqtt.Client, cfg config.Config, deviceID string, state *sim.SensorState) error {
 	payload := temperaturePayload{
-		DeviceID:     cfg.DeviceID,
+		DeviceID:     deviceID,
 		Timestamp:    time.Now().UTC(),
 		SequenceNo:   state.NextSequence(),
 		TemperatureC: round2(state.Temperature.Value),

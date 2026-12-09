@@ -4,12 +4,11 @@ A lightweight Go MQTT sensor simulator for Zeus Monitoring. Each simulator insta
 
 ## Startup Behavior
 
-On startup, each simulator instance:
+On startup, the simulator pool:
 1. Loads configuration from the environment (and `.env` / `../.env` when run locally).
-2. Assigns a unique `device_id` (`SIMMIULATOR_DEVICE_ID` if set, otherwise a random `sim-<hex>` identifier).
-3. Picks a random coordinate (`latitude` in `[-60, 70]`, `longitude` in `[-180, 180]`).
-4. Picks random initial values (`temperature_c` in `[5, 35]` °C, `humidity_pct` in `[25, 85]` %).
-5. Connects to the MQTT broker and publishes a device registration event to `MQTT_NAMESPACE/MQTT_CONNECTION_TOPIC` (default `zeus/connection`):
+2. Spawns `CONCURRENT_SIMMULATORS` concurrent devices with persistent, deterministic IDs (`sim-1`, `sim-2`, ..., `sim-N`), or uses `SIMMIULATOR_DEVICE_ID` when `CONCURRENT_SIMMULATORS=1`.
+3. Assigns each `sim-i` deterministic coordinates (`latitude` in `[-60, 70]`, `longitude` in `[-180, 180]`) and baseline temperature/humidity seeded from its device ID, so restarts reuse the same device and location without creating duplicate devices in TimescaleDB.
+4. Connects each device to the MQTT broker and publishes a device registration event to `MQTT_NAMESPACE/MQTT_CONNECTION_TOPIC` (default `zeus/connection`):
    ```json
    {
      "device_id": "sim-a1b2c3d4",
@@ -51,8 +50,8 @@ The simulator separates **physical state evolution** from **MQTT publish cadence
 | Variable | Default | Description |
 | --- | --- | --- |
 | `SIMMIULATOR_PING_DURATION` | `5` | Publish interval in seconds (must be `>= 1`). |
-| `CONCURRENT_SIMMULATORS` | `1` | Number of simulator replicas started by `docker compose up`. |
-| `SIMMIULATOR_DEVICE_ID` | random `sim-<hex>` | Optional fixed device ID (leave unset when scaling replicas). |
+| `CONCURRENT_SIMMULATORS` | `1` | Number of concurrent persistent devices (`sim-1` .. `sim-N`) to run. |
+| `SIMMIULATOR_DEVICE_ID` | `sim-1` .. `sim-N` | Optional fixed device ID (only used when `CONCURRENT_SIMMULATORS=1`). |
 | `SIMMIULATOR_DEVICE_TYPE` | `temperature-humidity-simulator` | Device type sent in the startup registration payload. |
 | `MQTT_BROKER` | `tcp://127.0.0.1:1883` | MQTT broker URL (`tcp://mosquitto:1883` in Compose). |
 | `MQTT_NAMESPACE` | `zeus` | Topic namespace prefix. |

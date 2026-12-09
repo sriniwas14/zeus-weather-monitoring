@@ -1,28 +1,59 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Theme } from './WorldMap'
+import type { MapProjection, Theme } from './WorldMap'
 
 export interface LocationOption {
   locationName: string
   country: string
 }
 
+const TIME_PRESETS = [
+  { key: '10m', label: 'Last 10m', ms: 10 * 60 * 1000 },
+  { key: '1h', label: '1h', ms: 60 * 60 * 1000 },
+  { key: '8h', label: '8h', ms: 8 * 60 * 60 * 1000 },
+  { key: '1d', label: '1d', ms: 24 * 60 * 60 * 1000 },
+  { key: '1w', label: '1w', ms: 7 * 24 * 60 * 60 * 1000 },
+] as const
+
+function toLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 interface LocationToolbarProps {
   locations: LocationOption[]
   selectedLocations: string[]
+  fromTime: string
+  toTime: string
+  activePreset: string | null
   theme: Theme
+  projection: MapProjection
   onToggleLocation: (locationName: string) => void
   onClearLocations: () => void
+  onFromChange: (val: string) => void
+  onToChange: (val: string) => void
+  onSelectPreset: (presetKey: string, fromLocal: string) => void
+  onClearTime: () => void
   onResetMap: () => void
+  onToggleProjection: () => void
   onToggleTheme: () => void
 }
 
 export function LocationToolbar({
   locations,
   selectedLocations,
+  fromTime,
+  toTime,
+  activePreset,
   theme,
+  projection,
   onToggleLocation,
   onClearLocations,
+  onFromChange,
+  onToChange,
+  onSelectPreset,
+  onClearTime,
   onResetMap,
+  onToggleProjection,
   onToggleTheme,
 }: LocationToolbarProps) {
   const [query, setQuery] = useState('')
@@ -134,6 +165,56 @@ export function LocationToolbar({
           )}
         </div>
 
+        <div className="time-filter-bar" role="group" aria-label="Time range filter">
+          <div className="time-presets">
+            {TIME_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                className={`time-preset-btn ${activePreset === preset.key ? 'is-active' : ''}`}
+                onClick={() => {
+                  const fromLocal = toLocalDateTimeInput(new Date(Date.now() - preset.ms))
+                  onSelectPreset(preset.key, fromLocal)
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="time-input-group">
+            <span className="time-input-label">From</span>
+            <input
+              type="datetime-local"
+              className="time-input"
+              value={fromTime}
+              onChange={(e) => onFromChange(e.target.value)}
+              aria-label="From date and time"
+            />
+          </label>
+
+          <label className="time-input-group">
+            <span className="time-input-label">To</span>
+            <input
+              type="datetime-local"
+              className="time-input"
+              value={toTime}
+              onChange={(e) => onToChange(e.target.value)}
+              aria-label="To date and time"
+            />
+          </label>
+
+          {(fromTime || toTime) && (
+            <button
+              type="button"
+              className="clear-btn"
+              onClick={onClearTime}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
         {selectedLocations.length > 0 && (
           <div className="selected-chips" aria-label="Selected locations">
             {selectedLocations.map((loc) => (
@@ -154,6 +235,16 @@ export function LocationToolbar({
       </div>
 
       <div className="toolbar-right">
+        <button
+          type="button"
+          className="theme-toggle"
+          onClick={onToggleProjection}
+          aria-label={`Switch to ${projection === 'globe' ? 'flat' : 'globe'} view`}
+          title={`Switch to ${projection === 'globe' ? 'flat' : 'globe'} view`}
+        >
+          <span>{projection === 'globe' ? 'Flat Map' : 'Globe'}</span>
+        </button>
+
         <button
           type="button"
           className="theme-toggle"

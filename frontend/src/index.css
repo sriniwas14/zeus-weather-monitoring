@@ -550,19 +550,31 @@ body,
   font-weight: 600;
 }
 
-.leaflet-tooltip {
-  background: var(--surface-solid) !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--border) !important;
-  border-radius: 10px !important;
-  box-shadow: var(--shadow) !important;
-  padding: 8px 10px !important;
+.zeus-map-tooltip .maplibregl-popup-content {
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 8px 10px;
 }
 
-.leaflet-control-zoom a {
+.zeus-map-tooltip .maplibregl-popup-tip {
+  border-top-color: var(--surface-solid);
+}
+
+.maplibregl-ctrl-group {
   background: var(--surface-solid) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: var(--shadow) !important;
+}
+
+.maplibregl-ctrl-group button {
   color: var(--text-primary) !important;
-  border-color: var(--border) !important;
+}
+
+.temp-marker-wrapper {
+  cursor: pointer;
 }
 
 @media (max-width: 768px) {
@@ -820,4 +832,78 @@ body,
     width: 94vw;
     height: 85vh;
   }
+}
+
+/* Time Filter Bar */
+.time-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.time-presets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.time-preset-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.time-preset-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.time-preset-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.time-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.time-input-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.time-input {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.time-input:focus {
+  outline: none;
+  border-color: var(--accent);
 }

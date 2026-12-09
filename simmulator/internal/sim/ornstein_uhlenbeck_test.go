@@ -77,3 +77,16 @@ func TestSensorStateTickAndSequence(t *testing.T) {
 		t.Fatalf("expected sequence 2, got %d", got)
 	}
 }
+
+func TestDeterministicSensorStateCoordinates(t *testing.T) {
+	a1 := sim.NewDeterministicSensorState("sim-1")
+	a2 := sim.NewDeterministicSensorState("sim-1")
+	b := sim.NewDeterministicSensorState("sim-2")
+
+	if a1.Latitude != a2.Latitude || a1.Longitude != a2.Longitude {
+		t.Fatalf("expected identical coordinates for sim-1: (%v,%v) vs (%v,%v)", a1.Latitude, a1.Longitude, a2.Latitude, a2.Longitude)
+	}
+	if a1.Latitude == b.Latitude && a1.Longitude == b.Longitude {
+		t.Fatalf("expected different coordinates for sim-1 and sim-2")
+	}
+}

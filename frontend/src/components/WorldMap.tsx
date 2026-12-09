@@ -1,11 +1,11 @@
 /// <reference types="vite/client" />
 import { useEffect, useRef } from 'react'
-import L from 'leaflet'
+import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import '@maplibre/maplibre-gl-leaflet'
 import type { Device } from '../types/device'
 
 export type Theme = 'light' | 'dark'
+export type MapProjection = 'globe' | 'mercator'
 
 interface WorldMapProps {
   devices: Device[]
@@ -13,6 +13,7 @@ interface WorldMapProps {
   selectedLocations: string[]
   resetMapTrigger: number
   theme: Theme
+  projection: MapProjection
   onSelectDevice: (deviceId: string) => void
 }
 
@@ -37,78 +38,95 @@ export function WorldMap({
   selectedLocations,
   resetMapTrigger,
   theme,
+  projection,
   onSelectDevice,
 }: WorldMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const mapRef = useRef<L.Map | null>(null)
-  const glLayerRef = useRef<L.MaplibreGL | null>(null)
-  const markersLayerRef = useRef<L.LayerGroup | null>(null)
+  const mapRef = useRef<maplibregl.Map | null>(null)
+  const markersRef = useRef<maplibregl.Marker[]>([])
+  const hoverPopupRef = useRef<maplibregl.Popup | null>(null)
   const prevSelectionLenRef = useRef<number>(0)
   const devicesRef = useRef<Device[]>(devices)
   devicesRef.current = devices
+  const projectionRef = useRef<MapProjection>(projection)
+  projectionRef.current = projection
 
-  // Initialize Leaflet map once
+  // Initialize MapLibre GL map once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
 
-    const map = L.map(containerRef.current, {
-      center: [20, 0],
-      zoom: 2,
-      minZoom: 2,
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: STYLE_URLS[theme],
+      center: [0, 20],
+      zoom: 1.6,
+      minZoom: 1.2,
       maxZoom: 12,
-      zoomControl: false,
-      worldCopyJump: true,
     })
 
-    L.control.zoom({ position: 'bottomleft' }).addTo(map)
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-left')
 
-    const glLayer = L.maplibreGL({
-      style: STYLE_URLS[theme],
-    }).addTo(map)
+    map.on('style.load', () => {
+      map.setProjection({ type: projectionRef.current })
+    })
 
-    const markersLayer = L.layerGroup().addTo(map)
+    const hoverPopup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 18,
+      className: 'zeus-map-tooltip',
+    })
 
     mapRef.current = map
-    glLayerRef.current = glLayer
-    markersLayerRef.current = markersLayer
+    hoverPopupRef.current = hoverPopup
 
     return () => {
+      hoverPopup.remove()
+      markersRef.current.forEach((m) => m.remove())
+      markersRef.current = []
       map.remove()
       mapRef.current = null
-      glLayerRef.current = null
-      markersLayerRef.current = null
+      hoverPopupRef.current = null
     }
   }, [])
 
   // Swap vector basemap style when theme changes
   useEffect(() => {
-    if (!glLayerRef.current) return
-    glLayerRef.current.getMaplibreMap().setStyle(STYLE_URLS[theme])
+    const map = mapRef.current
+    if (!map) return
+    map.setStyle(STYLE_URLS[theme])
   }, [theme])
 
-  // Render temperature markers
+  // Switch projection between 3D globe and flat mercator
   useEffect(() => {
-    const layer = markersLayerRef.current
-    if (!layer) return
+    const map = mapRef.current
+    if (!map || !map.isStyleLoaded()) return
+    map.setProjection({ type: projection })
+  }, [projection])
 
-    layer.clearLayers()
+  // Render temperature pills
+  useEffect(() => {
+    const map = mapRef.current
+    const hoverPopup = hoverPopupRef.current
+    if (!map) return
+
+    markersRef.current.forEach((m) => m.remove())
+    markersRef.current = []
+    hoverPopup?.remove()
 
     devices.forEach((device) => {
       const isFocused = device.id === focusedDeviceId
       const band = getTempBand(device.temperatureC)
-      const icon = L.divIcon({
-        className: 'temp-marker-wrapper',
-        html: `
-          <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''}">
-            <span class="temp-marker-dot"></span>
-            <span class="temp-marker-val">${device.temperatureC.toFixed(1)}°C</span>
-          </div>
-        `,
-        iconSize: [74, 28],
-        iconAnchor: [37, 14],
-      })
 
-      const marker = L.marker([device.lat, device.lng], { icon })
+      const wrapper = document.createElement('div')
+      wrapper.className = 'temp-marker-wrapper'
+      wrapper.innerHTML = `
+        <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''}">
+          <span class="temp-marker-dot"></span>
+          <span class="temp-marker-val">${device.temperatureC.toFixed(1)}°C</span>
+        </div>
+      `
+
       const locationLabel = device.country
         ? `${device.locationName}, ${device.country}`
         : device.locationName
@@ -116,17 +134,37 @@ export function WorldMap({
         typeof device.humidityPct === 'number'
           ? ` · ${device.humidityPct.toFixed(1)}% RH`
           : ''
-      marker.bindTooltip(
-        `<div class="map-popup">
-          <div class="map-popup-loc">${locationLabel}</div>
-          <div class="map-popup-meta">ID: <strong>${device.id}</strong></div>
-          <div class="map-popup-temp">${device.temperatureC.toFixed(1)}°C${humidityLine}</div>
-          <div class="map-popup-hint">Click to show history</div>
-        </div>`,
-        { direction: 'top', offset: [0, -14], opacity: 0.96 },
-      )
-      marker.on('click', () => onSelectDevice(device.id))
-      marker.addTo(layer)
+
+      wrapper.addEventListener('mouseenter', () => {
+        if (!hoverPopup) return
+        hoverPopup
+          .setLngLat([device.lng, device.lat])
+          .setHTML(
+            `<div class="map-popup">
+              <div class="map-popup-loc">${locationLabel}</div>
+              <div class="map-popup-meta">ID: <strong>${device.id}</strong></div>
+              <div class="map-popup-temp">${device.temperatureC.toFixed(1)}°C${humidityLine}</div>
+              <div class="map-popup-hint">Click to show history</div>
+            </div>`,
+          )
+          .addTo(map)
+      })
+
+      wrapper.addEventListener('mouseleave', () => {
+        hoverPopup?.remove()
+      })
+
+      wrapper.addEventListener('click', (e) => {
+        e.stopPropagation()
+        hoverPopup?.remove()
+        onSelectDevice(device.id)
+      })
+
+      const marker = new maplibregl.Marker({ element: wrapper, anchor: 'center' })
+        .setLngLat([device.lng, device.lat])
+        .addTo(map)
+
+      markersRef.current.push(marker)
     })
   }, [devices, focusedDeviceId, onSelectDevice])
 
@@ -137,18 +175,18 @@ export function WorldMap({
 
     if (selectedLocations.length > 0 && devices.length > 0) {
       if (devices.length === 1) {
-        map.flyTo([devices[0].lat, devices[0].lng], 5, { duration: 0.7 })
+        map.flyTo({ center: [devices[0].lng, devices[0].lat], zoom: 5, duration: 700 })
       } else {
-        const bounds = L.latLngBounds(devices.map((d) => [d.lat, d.lng] as [number, number]))
-        map.flyToBounds(bounds, {
-          paddingTopLeft: [32, 88],
-          paddingBottomRight: [370, 32],
+        const bounds = new maplibregl.LngLatBounds()
+        devices.forEach((d) => bounds.extend([d.lng, d.lat]))
+        map.fitBounds(bounds, {
+          padding: { top: 88, right: 370, bottom: 32, left: 32 },
           maxZoom: 6,
-          duration: 0.7,
+          duration: 700,
         })
       }
     } else if (prevSelectionLenRef.current > 0 && selectedLocations.length === 0) {
-      map.flyTo([20, 0], 2, { duration: 0.7 })
+      map.flyTo({ center: [0, 20], zoom: 1.6, duration: 700 })
     }
 
     prevSelectionLenRef.current = selectedLocations.length
@@ -158,7 +196,7 @@ export function WorldMap({
   useEffect(() => {
     const map = mapRef.current
     if (!map || resetMapTrigger === 0) return
-    map.flyTo([20, 0], 2, { duration: 0.7 })
+    map.flyTo({ center: [0, 20], zoom: 1.6, duration: 700 })
   }, [resetMapTrigger])
 
   // Pan to focused device when clicked from sidebar
@@ -168,8 +206,10 @@ export function WorldMap({
 
     const target = devicesRef.current.find((d) => d.id === focusedDeviceId)
     if (target) {
-      map.flyTo([target.lat, target.lng], Math.max(map.getZoom(), 5), {
-        duration: 0.65,
+      map.flyTo({
+        center: [target.lng, target.lat],
+        zoom: Math.max(map.getZoom(), 4.5),
+        duration: 650,
       })
     }
   }, [focusedDeviceId])

@@ -1,7 +1,7 @@
 package config_test
 
 import (
-	"strings"
+	"reflect"
 	"testing"
 	"time"
 
@@ -10,6 +10,7 @@ import (
 
 func TestLoadDefaultsAndTopics(t *testing.T) {
 	t.Setenv("SIMMIULATOR_PING_DURATION", "")
+	t.Setenv("CONCURRENT_SIMMULATORS", "")
 	t.Setenv("SIMMIULATOR_DEVICE_ID", "")
 	t.Setenv("MQTT_NAMESPACE", "zeus")
 	t.Setenv("MQTT_CONNECTION_TOPIC", "connection")
@@ -23,29 +24,32 @@ func TestLoadDefaultsAndTopics(t *testing.T) {
 	if cfg.TemperatureTopic() != "zeus/temperature" {
 		t.Fatalf("expected zeus/temperature, got %q", cfg.TemperatureTopic())
 	}
-	if !strings.HasPrefix(cfg.DeviceID, "sim-") {
-		t.Fatalf("expected generated sim- prefix device id, got %q", cfg.DeviceID)
+	if !reflect.DeepEqual(cfg.DeviceIDs(), []string{"sim-1"}) {
+		t.Fatalf("expected [sim-1], got %v", cfg.DeviceIDs())
 	}
 	if cfg.PingDuration <= 0 {
 		t.Fatalf("expected positive ping duration, got %v", cfg.PingDuration)
 	}
 }
 
-func TestLoadPingDurationOverrideAndFallback(t *testing.T) {
+func TestLoadConcurrentAndPingOverrides(t *testing.T) {
 	t.Setenv("SIMMIULATOR_PING_DURATION", "12")
-	t.Setenv("SIMMIULATOR_DEVICE_ID", "sensor-custom-01")
+	t.Setenv("CONCURRENT_SIMMULATORS", "3")
+	t.Setenv("SIMMIULATOR_DEVICE_ID", "")
 
 	cfg := config.Load()
 	if cfg.PingDuration != 12*time.Second {
 		t.Fatalf("expected 12s, got %v", cfg.PingDuration)
 	}
-	if cfg.DeviceID != "sensor-custom-01" {
-		t.Fatalf("expected sensor-custom-01, got %q", cfg.DeviceID)
+	want := []string{"sim-1", "sim-2", "sim-3"}
+	if !reflect.DeepEqual(cfg.DeviceIDs(), want) {
+		t.Fatalf("expected %v, got %v", want, cfg.DeviceIDs())
 	}
 
 	t.Setenv("SIMMIULATOR_PING_DURATION", "0")
+	t.Setenv("CONCURRENT_SIMMULATORS", "-1")
 	cfg = config.Load()
-	if cfg.PingDuration != 5*time.Second {
-		t.Fatalf("expected 5s fallback on 0, got %v", cfg.PingDuration)
+	if cfg.PingDuration != 5*time.Second || cfg.ConcurrentSimulators != 1 {
+		t.Fatalf("expected fallback defaults, got ping=%v concurrent=%d", cfg.PingDuration, cfg.ConcurrentSimulators)
 	}
 }

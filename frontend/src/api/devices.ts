@@ -45,15 +45,27 @@ function normalizeDevice(raw: BackendDevicePayload): Device | null {
   }
 }
 
+export interface TimeRangeFilter {
+  from?: string
+  to?: string
+}
+
 export async function fetchDeviceReadings(
   deviceId: string,
   limit = 100,
+  range?: TimeRangeFilter,
   signal?: AbortSignal,
 ): Promise<SensorReading[]> {
   const params = new URLSearchParams({
     device_id: deviceId,
     limit: String(limit),
   })
+  if (range?.from) {
+    params.set('from', range.from)
+  }
+  if (range?.to) {
+    params.set('to', range.to)
+  }
   const res = await fetch(`${API_BASE}/api/readings?${params.toString()}`, { signal })
   if (!res.ok) {
     throw new Error(`Failed to fetch readings (${res.status})`)
@@ -76,8 +88,24 @@ export async function fetchDeviceReadings(
     }))
 }
 
-export async function fetchActiveDevices(signal?: AbortSignal): Promise<Device[]> {
-  const res = await fetch(`${API_BASE}/api/devices?status=active`, { signal })
+export async function fetchActiveDevices(
+  range?: TimeRangeFilter,
+  signal?: AbortSignal,
+): Promise<Device[]> {
+  const params = new URLSearchParams()
+  const hasTimeFilter = Boolean(range?.from || range?.to)
+  if (!hasTimeFilter) {
+    params.set('status', 'active')
+  }
+  if (range?.from) {
+    params.set('from', range.from)
+  }
+  if (range?.to) {
+    params.set('to', range.to)
+  }
+
+  const query = params.toString()
+  const res = await fetch(`${API_BASE}/api/devices${query ? `?${query}` : ''}`, { signal })
   if (!res.ok) {
     throw new Error(`Failed to fetch devices (${res.status})`)
   }

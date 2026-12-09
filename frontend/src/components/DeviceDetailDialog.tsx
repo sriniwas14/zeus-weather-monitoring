@@ -17,11 +17,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { fetchDeviceReadings, subscribeLiveReadings } from '../api/devices'
+import { fetchDeviceReadings, subscribeLiveReadings, type TimeRangeFilter } from '../api/devices'
 import type { Device, SensorReading } from '../types/device'
 
 interface DeviceDetailDialogProps {
   device: Device | null
+  timeRange?: TimeRangeFilter
   onClose: () => void
 }
 
@@ -54,7 +55,7 @@ function mergeReadings(existing: SensorReading[], incoming: SensorReading[]): Se
     .slice(0, 200)
 }
 
-export function DeviceDetailDialog({ device, onClose }: DeviceDetailDialogProps) {
+export function DeviceDetailDialog({ device, timeRange, onClose }: DeviceDetailDialogProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>('graph')
   const [readings, setReadings] = useState<SensorReading[]>([])
   const [loading, setLoading] = useState(false)
@@ -88,7 +89,7 @@ export function DeviceDetailDialog({ device, onClose }: DeviceDetailDialogProps)
     setLoading(true)
     setError(null)
 
-    fetchDeviceReadings(deviceId, 100, controller.signal)
+    fetchDeviceReadings(deviceId, 200, timeRange, controller.signal)
       .then((rows) => {
         setReadings((prev) => mergeReadings(prev, rows))
       })
@@ -103,25 +104,27 @@ export function DeviceDetailDialog({ device, onClose }: DeviceDetailDialogProps)
         }
       })
 
-    const unsubscribe = subscribeLiveReadings((incoming) => {
-      if (typeof incoming.humidityPct !== 'number') return
-      const nextPoint: SensorReading = {
-        id: incoming.id,
-        updatedAt: incoming.updatedAt,
-        sequenceNo: incoming.sequenceNo ?? 0,
-        temperatureC: incoming.temperatureC,
-        humidityPct: incoming.humidityPct,
-        lat: incoming.lat,
-        lng: incoming.lng,
-      }
-      setReadings((prev) => mergeReadings(prev, [nextPoint]))
-    }, deviceId)
+    const unsubscribe = timeRange?.to
+      ? () => {}
+      : subscribeLiveReadings((incoming) => {
+          if (typeof incoming.humidityPct !== 'number') return
+          const nextPoint: SensorReading = {
+            id: incoming.id,
+            updatedAt: incoming.updatedAt,
+            sequenceNo: incoming.sequenceNo ?? 0,
+            temperatureC: incoming.temperatureC,
+            humidityPct: incoming.humidityPct,
+            lat: incoming.lat,
+            lng: incoming.lng,
+          }
+          setReadings((prev) => mergeReadings(prev, [nextPoint]))
+        }, deviceId)
 
     return () => {
       controller.abort()
       unsubscribe()
     }
-  }, [deviceId])
+  }, [deviceId, timeRange?.from, timeRange?.to])
 
   const chartData = useMemo(() => {
     return [...readings]
