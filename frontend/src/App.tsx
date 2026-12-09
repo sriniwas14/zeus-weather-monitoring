@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchActiveDevices, setDevicePower, subscribeLiveReadings, type TimeRangeFilter } from './api/devices'
 import { DeviceSidebar } from './components/DeviceSidebar'
 import { LocationToolbar } from './components/LocationToolbar'
-import { WorldMap, type MapProjection, type Theme } from './components/WorldMap'
+import { WorldMap, type MapProjection } from './components/WorldMap'
 import type { Device } from './types/device'
 
 const DeviceDetailDialog = lazy(() =>
@@ -10,8 +10,7 @@ const DeviceDetailDialog = lazy(() =>
 )
 
 export function App() {
-  const [theme, setTheme] = useState<Theme>('light')
-  const [projection, setProjection] = useState<MapProjection>('mercator')
+  const [projection, setProjection] = useState<MapProjection>('globe')
   const [devicesById, setDevicesById] = useState<Record<string, Device>>({})
   const [selectedLocations, setSelectedLocations] = useState<string[]>([])
   const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null)
@@ -191,14 +190,13 @@ export function App() {
   const dialogDevice = dialogDeviceId ? (devicesById[dialogDeviceId] ?? null) : null
 
   return (
-    <div className="dashboard-shell" data-theme={theme}>
+    <div className="dashboard-shell" data-theme="dark">
       <LocationToolbar
         locations={locationOptions}
         selectedLocations={selectedLocations}
         fromTime={fromTime}
         toTime={toTime}
         activePreset={activePreset}
-        theme={theme}
         projection={projection}
         onToggleLocation={handleToggleLocation}
         onClearLocations={handleClearLocations}
@@ -227,9 +225,6 @@ export function App() {
         onToggleProjection={() =>
           setProjection((prev) => (prev === 'globe' ? 'mercator' : 'globe'))
         }
-        onToggleTheme={() =>
-          setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))
-        }
       />
 
       <WorldMap
@@ -238,7 +233,6 @@ export function App() {
         selectedLocations={selectedLocations}
         pulsingDevices={pulsingDevices}
         resetMapTrigger={resetMapTrigger}
-        theme={theme}
         projection={projection}
         onSelectDevice={(id) => {
           setFocusedDeviceId(id)

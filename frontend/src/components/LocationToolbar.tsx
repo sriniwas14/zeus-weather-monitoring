@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { MapProjection, Theme } from './WorldMap'
+import type { MapProjection } from './WorldMap'
 
 export interface LocationOption {
   locationName: string
@@ -25,7 +25,6 @@ interface LocationToolbarProps {
   fromTime: string
   toTime: string
   activePreset: string | null
-  theme: Theme
   projection: MapProjection
   onToggleLocation: (locationName: string) => void
   onClearLocations: () => void
@@ -35,7 +34,6 @@ interface LocationToolbarProps {
   onClearTime: () => void
   onResetMap: () => void
   onToggleProjection: () => void
-  onToggleTheme: () => void
 }
 
 export function LocationToolbar({
@@ -44,7 +42,6 @@ export function LocationToolbar({
   fromTime,
   toTime,
   activePreset,
-  theme,
   projection,
   onToggleLocation,
   onClearLocations,
@@ -54,7 +51,6 @@ export function LocationToolbar({
   onClearTime,
   onResetMap,
   onToggleProjection,
-  onToggleTheme,
 }: LocationToolbarProps) {
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
@@ -262,36 +258,6 @@ export function LocationToolbar({
             />
           </svg>
           <span>Show Full Map</span>
-        </button>
-
-        <button
-          type="button"
-          className="theme-toggle"
-          onClick={onToggleTheme}
-          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-          title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-        >
-          {theme === 'light' ? (
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path
-                d="M16.5 12.2A6.8 6.8 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7Z"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <circle cx="10" cy="10" r="3.6" stroke="currentColor" strokeWidth="1.6" />
-              <path
-                d="M10 2.2v1.6M10 16.2v1.6M2.2 10h1.6M16.2 10h1.6M4.5 4.5l1.1 1.1M14.4 14.4l1.1 1.1M15.5 4.5l-1.1 1.1M5.6 14.4l-1.1 1.1"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </svg>
-          )}
-          <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
         </button>
       </div>
     </header>

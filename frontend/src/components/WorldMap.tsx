@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Device } from '../types/device'
+import { TerrainPicker, type MapTerrain } from './TerrainPicker'
 
-export type Theme = 'light' | 'dark'
 export type MapProjection = 'globe' | 'mercator'
 
 interface WorldMapProps {
@@ -13,7 +13,6 @@ interface WorldMapProps {
   selectedLocations: string[]
   pulsingDevices: Record<string, number>
   resetMapTrigger: number
-  theme: Theme
   projection: MapProjection
   onSelectDevice: (deviceId: string) => void
 }
@@ -21,9 +20,93 @@ interface WorldMapProps {
 const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim()
 const CARTO_QUERY = CARTO_API_KEY ? `?key=${encodeURIComponent(CARTO_API_KEY)}` : ''
 
-const STYLE_URLS: Record<Theme, string> = {
+const STYLE_URLS = {
   light: `https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json${CARTO_QUERY}`,
   dark: `https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json${CARTO_QUERY}`,
+}
+
+function makeRasterStyle(
+  tileUrl: string,
+  attribution: string,
+  overlayUrl?: string,
+): maplibregl.StyleSpecification {
+  const sources: maplibregl.StyleSpecification['sources'] = {
+    'raster-terrain': {
+      type: 'raster',
+      tiles: [tileUrl],
+      tileSize: 256,
+      attribution,
+    },
+  }
+  const layers: maplibregl.LayerSpecification[] = [
+    {
+      id: 'raster-terrain-layer',
+      type: 'raster',
+      source: 'raster-terrain',
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ]
+
+  if (overlayUrl) {
+    sources['raster-labels'] = {
+      type: 'raster',
+      tiles: [overlayUrl],
+      tileSize: 256,
+    }
+    layers.push({
+      id: 'raster-labels-layer',
+      type: 'raster',
+      source: 'raster-labels',
+      minzoom: 0,
+      maxzoom: 19,
+    })
+  }
+
+  return {
+    version: 8,
+    glyphs: 'https://tiles.basemaps.cartocdn.com/fonts/{fontstack}/{range}.pbf',
+    sources,
+    layers,
+  }
+}
+
+function getTerrainStyle(
+  terrain: MapTerrain,
+  projection: MapProjection,
+): string | maplibregl.StyleSpecification {
+  const effective: Exclude<MapTerrain, 'auto'> =
+    terrain === 'auto'
+      ? projection === 'globe'
+        ? 'voyager'
+        : 'dark-matter'
+      : terrain
+
+  switch (effective) {
+    case 'positron':
+      return `https://basemaps.cartocdn.com/gl/positron-gl-style/style.json${CARTO_QUERY}`
+    case 'dark-matter':
+      return STYLE_URLS.dark
+    case 'satellite':
+      return makeRasterStyle(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        'Tiles &copy; Esri',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      )
+    case 'topographic':
+      return makeRasterStyle(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        'Tiles &copy; Esri',
+      )
+    case 'relief':
+      return makeRasterStyle(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}',
+        'Tiles &copy; Esri',
+      )
+    case 'voyager':
+    default:
+      return STYLE_URLS.light
+  }
 }
 
 const SOURCE_ID = 'devices-source'
@@ -114,7 +197,6 @@ export function WorldMap({
   selectedLocations,
   pulsingDevices,
   resetMapTrigger,
-  theme,
   projection,
   onSelectDevice,
 }: WorldMapProps) {
@@ -129,8 +211,6 @@ export function WorldMap({
   focusedRef.current = focusedDeviceId
   const projectionRef = useRef<MapProjection>(projection)
   projectionRef.current = projection
-  const themeRef = useRef<Theme>(theme)
-  themeRef.current = theme
   const onSelectRef = useRef(onSelectDevice)
   onSelectRef.current = onSelectDevice
 
@@ -138,11 +218,15 @@ export function WorldMap({
   const prevPulseTokensRef = useRef<Record<string, number>>({})
   const rafRef = useRef<number | null>(null)
   const orbitRafRef = useRef<number | null>(null)
-  const [isOrbiting, setIsOrbiting] = useState(false)
+  const [isOrbiting, setIsOrbiting] = useState(true)
+  const [terrain, setTerrain] = useState<MapTerrain>('satellite')
 
-  const activeStyleTheme: Theme = projection === 'globe' ? 'light' : theme
-  const activeStyleRef = useRef<Theme>(activeStyleTheme)
-  activeStyleRef.current = activeStyleTheme
+  const isDarkLabels =
+    terrain === 'satellite' ||
+    terrain === 'dark-matter' ||
+    (terrain === 'auto' && projection === 'mercator')
+  const darkLabelsRef = useRef(isDarkLabels)
+  darkLabelsRef.current = isDarkLabels
 
   const geoJSON = useMemo(
     () => buildGeoJSON(devices, focusedDeviceId, pulseStartsRef.current, performance.now()),
@@ -157,14 +241,50 @@ export function WorldMap({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: STYLE_URLS[activeStyleRef.current],
+      style: getTerrainStyle(terrain, projection),
       center: [0, 20],
       zoom: 1.6,
       minZoom: 1.2,
       maxZoom: 12,
     })
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-left')
+    const ZOOM_STEP = 3.9 // ~15x linear scale per click (2^3.9 ≈ 14.9x)
+    const customNavControl: maplibregl.IControl = {
+      onAdd(m) {
+        const group = document.createElement('div')
+        group.className = 'maplibregl-ctrl maplibregl-ctrl-group'
+
+        const makeBtn = (label: string, title: string, html: string, onClick: () => void) => {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.title = title
+          btn.setAttribute('aria-label', label)
+          btn.innerHTML = html
+          btn.addEventListener('click', onClick)
+          return btn
+        }
+
+        group.appendChild(
+          makeBtn('Zoom in', 'Zoom in (15x)', '<span aria-hidden="true" style="font-size:18px;font-weight:600;line-height:1">+</span>', () => {
+            m.easeTo({ zoom: Math.min(m.getMaxZoom(), m.getZoom() + ZOOM_STEP), duration: 400 })
+          }),
+        )
+        group.appendChild(
+          makeBtn('Zoom out', 'Zoom out (15x)', '<span aria-hidden="true" style="font-size:18px;font-weight:600;line-height:1">−</span>', () => {
+            m.easeTo({ zoom: Math.max(m.getMinZoom(), m.getZoom() - ZOOM_STEP), duration: 400 })
+          }),
+        )
+        group.appendChild(
+          makeBtn('Reset bearing to north', 'Reset north', '<span aria-hidden="true" style="font-size:12px;font-weight:700;line-height:1">N</span>', () => {
+            m.easeTo({ bearing: 0, pitch: 0, duration: 400 })
+          }),
+        )
+        return group
+      },
+      onRemove() {},
+    }
+
+    map.addControl(customNavControl, 'bottom-left')
 
     const hoverPopup = new maplibregl.Popup({
       closeButton: false,
@@ -212,7 +332,7 @@ export function WorldMap({
       }
 
       if (!map.getLayer(LABEL_LAYER_ID)) {
-        const isDark = activeStyleRef.current === 'dark'
+        const isDark = darkLabelsRef.current
         map.addLayer({
           id: LABEL_LAYER_ID,
           type: 'symbol',
@@ -349,12 +469,12 @@ export function WorldMap({
     rafRef.current = requestAnimationFrame(step)
   }, [pulsingDevices])
 
-  // Swap vector basemap style when theme or globe/flat projection changes
+  // Swap basemap style when projection or terrain changes
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    map.setStyle(STYLE_URLS[activeStyleTheme])
-  }, [activeStyleTheme])
+    map.setStyle(getTerrainStyle(terrain, projection))
+  }, [projection, terrain])
 
   // Switch projection between 3D globe and flat mercator
   useEffect(() => {
@@ -454,28 +574,48 @@ export function WorldMap({
   return (
     <div className={`world-map-wrap ${projection === 'globe' ? 'is-globe' : ''}`}>
       <div ref={containerRef} className="world-map" aria-label="Global temperature map" />
-      {projection === 'globe' && (
-        <button
-          type="button"
-          className={`orbit-toggle-btn ${isOrbiting ? 'is-active' : ''}`}
-          onClick={() => setIsOrbiting((prev) => !prev)}
-          aria-label={isOrbiting ? 'Pause globe orbit' : 'Start globe orbit'}
-          title={isOrbiting ? 'Pause Orbit' : 'Orbit Globe'}
-        >
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="4.5" stroke="currentColor" strokeWidth="1.8" />
-            <ellipse
-              cx="12"
-              cy="12"
-              rx="10"
-              ry="4.2"
-              transform="rotate(-24 12 12)"
-              stroke="currentColor"
-              strokeWidth="1.7"
-            />
-          </svg>
-        </button>
-      )}
+      <div className="map-controls">
+        <TerrainPicker value={terrain} onChange={setTerrain} />
+
+        {projection === 'globe' && (
+          <button
+            type="button"
+            className={`orbit-toggle-btn ${isOrbiting ? 'is-active' : ''}`}
+            onClick={() => setIsOrbiting((prev) => !prev)}
+            aria-label={isOrbiting ? 'Pause globe orbit' : 'Start globe orbit'}
+            title={isOrbiting ? 'Pause Orbit' : 'Orbit Globe'}
+          >
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M20 12a8 8 0 1 1-2.34-5.66"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+              />
+              <path
+                d="M20 4.5v4h-4"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {isOrbiting ? (
+                <path
+                  d="M10.25 9.75v4.5M13.75 9.75v4.5"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+              ) : (
+                <path
+                  d="M10.5 9.25v5.5l4.25-2.75-4.25-2.75Z"
+                  fill="currentColor"
+                />
+              )}
+            </svg>
+          </button>
+        )}
+      </div>
     </div>
   )
 }
