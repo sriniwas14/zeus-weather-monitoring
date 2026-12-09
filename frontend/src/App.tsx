@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchActiveDevices, subscribeLiveReadings, type TimeRangeFilter } from './api/devices'
 import { DeviceDetailDialog } from './components/DeviceDetailDialog'
 import { DeviceSidebar } from './components/DeviceSidebar'
@@ -17,6 +17,8 @@ export function App() {
   const [fromTime, setFromTime] = useState('')
   const [toTime, setToTime] = useState('')
   const [activePreset, setActivePreset] = useState<string | null>(null)
+  const [pulsingDevices, setPulsingDevices] = useState<Record<string, number>>({})
+  const pulseTimersRef = useRef<Record<string, number>>({})
 
   const timeRange = useMemo<TimeRangeFilter>(() => {
     const range: TimeRangeFilter = {}
@@ -62,10 +64,30 @@ export function App() {
         next[idx] = incoming
         return next
       })
+
+      setPulsingDevices((prev) => ({
+        ...prev,
+        [incoming.id]: (prev[incoming.id] ?? 0) + 1,
+      }))
+      const existingTimer = pulseTimersRef.current[incoming.id]
+      if (existingTimer) {
+        window.clearTimeout(existingTimer)
+      }
+      pulseTimersRef.current[incoming.id] = window.setTimeout(() => {
+        setPulsingDevices((prev) => {
+          if (!(incoming.id in prev)) return prev
+          const next = { ...prev }
+          delete next[incoming.id]
+          return next
+        })
+        delete pulseTimersRef.current[incoming.id]
+      }, 1150)
     })
 
     return () => {
       unsubscribe()
+      Object.values(pulseTimersRef.current).forEach((id) => window.clearTimeout(id))
+      pulseTimersRef.current = {}
     }
   }, [timeRange.to])
 
@@ -162,6 +184,7 @@ export function App() {
         devices={visibleDevices}
         focusedDeviceId={focusedDeviceId}
         selectedLocations={selectedLocations}
+        pulsingDevices={pulsingDevices}
         resetMapTrigger={resetMapTrigger}
         theme={theme}
         projection={projection}

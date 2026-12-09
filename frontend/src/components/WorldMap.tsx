@@ -11,6 +11,7 @@ interface WorldMapProps {
   devices: Device[]
   focusedDeviceId: string | null
   selectedLocations: string[]
+  pulsingDevices: Record<string, number>
   resetMapTrigger: number
   theme: Theme
   projection: MapProjection
@@ -36,6 +37,7 @@ export function WorldMap({
   devices,
   focusedDeviceId,
   selectedLocations,
+  pulsingDevices,
   resetMapTrigger,
   theme,
   projection,
@@ -116,12 +118,13 @@ export function WorldMap({
 
     devices.forEach((device) => {
       const isFocused = device.id === focusedDeviceId
+      const isPulsing = Boolean(pulsingDevices[device.id])
       const band = getTempBand(device.temperatureC)
 
       const wrapper = document.createElement('div')
       wrapper.className = 'temp-marker-wrapper'
       wrapper.innerHTML = `
-        <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''}">
+        <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''} ${isPulsing ? 'is-pulsing' : ''}">
           <span class="temp-marker-dot"></span>
           <span class="temp-marker-val">${device.temperatureC.toFixed(1)}°C</span>
         </div>
@@ -166,7 +169,7 @@ export function WorldMap({
 
       markersRef.current.push(marker)
     })
-  }, [devices, focusedDeviceId, onSelectDevice])
+  }, [devices, focusedDeviceId, pulsingDevices, onSelectDevice])
 
   // Fit bounds when selectedLocations changes
   useEffect(() => {
