@@ -33,12 +33,24 @@ func main() {
 		logger.Info("connected to timescaledb")
 	}
 
+	connTopic := cfg.ConnectionTopic()
+	tempTopic := cfg.TemperatureTopic()
+
 	mqttClient, err := mqtt.Connect(ctx, cfg.MQTTBroker, cfg.MQTTClient, func(ev *mosquitto.Event) {
 		if ev.Err != nil {
 			logger.Error("mqtt event error", "error", ev.Err)
 			return
 		}
-		if ev.Topic != "" {
+		if ev.Topic == "" {
+			return
+		}
+
+		switch ev.Topic {
+		case connTopic:
+			logger.Info("mqtt connection event received", "topic", ev.Topic, "bytes", len(ev.Data))
+		case tempTopic:
+			logger.Info("mqtt temperature event received", "topic", ev.Topic, "bytes", len(ev.Data))
+		default:
 			logger.Info("mqtt message received", "topic", ev.Topic, "bytes", len(ev.Data))
 		}
 	})
@@ -46,10 +58,11 @@ func main() {
 		logger.Warn("mqtt broker unavailable at startup", "error", err)
 	} else {
 		defer mqttClient.Close()
-		if _, subErr := mqttClient.Subscribe(cfg.MQTTTopic, mosquitto.OptAtLeastOnce()); subErr != nil {
-			logger.Warn("mqtt subscribe failed", "topic", cfg.MQTTTopic, "error", subErr)
+		topics := []string{connTopic, tempTopic}
+		if subErr := mqtt.SubscribeAll(mqttClient, topics); subErr != nil {
+			logger.Warn("mqtt subscribe failed", "topics", topics, "error", subErr)
 		} else {
-			logger.Info("subscribed to mqtt topic", "topic", cfg.MQTTTopic)
+			logger.Info("subscribed to mqtt topics", "topics", topics)
 		}
 	}
 

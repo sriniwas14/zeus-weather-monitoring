@@ -22,3 +22,13 @@ func Connect(ctx context.Context, broker, clientID string, handler mosquitto.Eve
 
 	return client, nil
 }
+
+// SubscribeAll subscribes to each topic in topics with QoS 1.
+func SubscribeAll(client *mosquitto.Client, topics []string) error {
+	for _, topic := range topics {
+		if _, err := client.Subscribe(topic, mosquitto.OptAtLeastOnce()); err != nil {
+			return fmt.Errorf("subscribe %q: %w", topic, err)
+		}
+	}
+	return nil
+}
