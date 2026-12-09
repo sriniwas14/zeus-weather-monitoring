@@ -1,5 +1,7 @@
 # Zeus Monitoring
 
+<video src="./preview.mp4" controls autoplay loop muted playsinline width="100%"></video>
+
 Real-time IoT temperature and humidity monitoring stack built with a Go backend, TimescaleDB, Eclipse Mosquitto, a Go device simulator, and a React + MapLibre GL frontend.
 
 ## Quick Start (Live Preview)
