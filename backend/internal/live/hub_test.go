@@ -56,3 +56,34 @@ func TestHubUnsubscribeClosesChannel(t *testing.T) {
 		t.Fatal("expected channel to be closed after unsubscribe")
 	}
 }
+
+func BenchmarkHubPublish(b *testing.B) {
+	hub := live.NewHub()
+	const numSubs = 16
+	for i := 0; i < numSubs; i++ {
+		ch, unsub := hub.Subscribe(live.Filter{})
+		defer unsub()
+		go func(c <-chan live.LiveReading) {
+			for range c {
+			}
+		}(ch)
+	}
+
+	batch := make([]live.LiveReading, 100)
+	now := time.Now().UTC()
+	for i := range batch {
+		batch[i] = live.LiveReading{
+			DeviceID:     "sim-1",
+			Timestamp:    now,
+			TemperatureC: 22.5,
+			HumidityPct:  50.0,
+			Status:       "active",
+		}
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		hub.Publish(batch)
+	}
+}

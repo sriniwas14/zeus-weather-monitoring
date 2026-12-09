@@ -108,3 +108,12 @@ func TestDeterministicSensorStateInBounds(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkOUStep(b *testing.B) {
+	s := sim.NewDeterministicSensorState("sim-1")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s.Tick()
+	}
+}

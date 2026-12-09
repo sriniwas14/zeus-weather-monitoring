@@ -30,3 +30,10 @@ func TestResolveKnownCountriesAndOceans(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkGeoResolve(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = geo.Resolve(-18.3202, 165.7449)
+	}
+}

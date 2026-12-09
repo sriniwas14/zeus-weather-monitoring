@@ -1,11 +1,11 @@
 package controllers
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
 
+	json "github.com/goccy/go-json"
 	"github.com/zeus-monitoring/backend/internal/live"
 	"github.com/zeus-monitoring/backend/internal/utils"
 )
@@ -82,12 +82,16 @@ func (c *LiveController) Stream(w http.ResponseWriter, r *http.Request) {
 	defer keepaliveTicker.Stop()
 
 	pending := make(map[string]live.LiveReading)
+	var batch []live.LiveReading
 
 	flushPending := func() {
 		if len(pending) == 0 {
 			return
 		}
-		batch := make([]live.LiveReading, 0, len(pending))
+		batch = batch[:0]
+		if cap(batch) < len(pending) {
+			batch = make([]live.LiveReading, 0, len(pending))
+		}
 		for _, r := range pending {
 			batch = append(batch, r)
 		}

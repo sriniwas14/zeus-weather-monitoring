@@ -45,6 +45,9 @@ function makeRasterStyle(
       source: 'raster-terrain',
       minzoom: 0,
       maxzoom: 19,
+      paint: {
+        'raster-fade-duration': 0,
+      },
     },
   ]
 
@@ -60,6 +63,9 @@ function makeRasterStyle(
       source: 'raster-labels',
       minzoom: 0,
       maxzoom: 19,
+      paint: {
+        'raster-fade-duration': 0,
+      },
     })
   }
 
@@ -110,6 +116,7 @@ function getTerrainStyle(
 }
 
 const SOURCE_ID = 'devices-source'
+const PULSE_SOURCE_ID = 'devices-pulse-source'
 const PULSE_LAYER_ID = 'devices-pulse'
 const CIRCLE_LAYER_ID = 'devices-circle'
 const LABEL_LAYER_ID = 'devices-label'
@@ -127,12 +134,15 @@ type DeviceFeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Point, {
   color: string
   offline: boolean
   focused: boolean
-  pulsing: boolean
-  pulseRadius: number
-  pulseOpacity: number
   locationLabel: string
   humidityText: string
   temperatureText: string
+}>
+
+type PulseFeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Point, {
+  color: string
+  pulseRadius: number
+  pulseOpacity: number
 }>
 
 const PULSE_DURATION_MS = 1100
@@ -140,27 +150,12 @@ const PULSE_DURATION_MS = 1100
 function buildGeoJSON(
   devices: Device[],
   focusedDeviceId: string | null,
-  pulseStarts: Record<string, number>,
-  nowMs: number,
 ): DeviceFeatureCollection {
   return {
     type: 'FeatureCollection',
     features: devices.map((d) => {
       const isOffline = d.status === 'offline'
       const isFocused = d.id === focusedDeviceId
-      const start = !isOffline ? pulseStarts[d.id] : undefined
-      let isPulsing = false
-      let pulseRadius = 7
-      let pulseOpacity = 0
-      if (start !== undefined) {
-        const rawT = Math.min(1, Math.max(0, (nowMs - start) / PULSE_DURATION_MS))
-        if (rawT < 1) {
-          isPulsing = true
-          const ease = 1 - Math.pow(1 - rawT, 3)
-          pulseRadius = 7 + ease * 20
-          pulseOpacity = 0.6 * (1 - ease)
-        }
-      }
       const color = isOffline ? '#475569' : getTempColor(d.temperatureC)
       const humidityBubble =
         typeof d.humidityPct === 'number' ? ` · ${d.humidityPct.toFixed(1)}%` : ''
@@ -183,15 +178,44 @@ function buildGeoJSON(
           color,
           offline: isOffline,
           focused: isFocused,
-          pulsing: isPulsing,
-          pulseRadius,
-          pulseOpacity,
           locationLabel,
           humidityText,
           temperatureText: `${d.temperatureC.toFixed(1)}°C`,
         },
       }
     }),
+  }
+}
+
+function buildPulseGeoJSON(
+  devices: Device[],
+  pulseStarts: Record<string, number>,
+  nowMs: number,
+): PulseFeatureCollection {
+  const features: PulseFeatureCollection['features'] = []
+  for (const d of devices) {
+    if (d.status === 'offline') continue
+    const start = pulseStarts[d.id]
+    if (start === undefined) continue
+    const rawT = Math.min(1, Math.max(0, (nowMs - start) / PULSE_DURATION_MS))
+    if (rawT >= 1) continue
+    const ease = 1 - Math.pow(1 - rawT, 3)
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [d.lng, d.lat],
+      },
+      properties: {
+        color: getTempColor(d.temperatureC),
+        pulseRadius: 7 + ease * 20,
+        pulseOpacity: 0.6 * (1 - ease),
+      },
+    })
+  }
+  return {
+    type: 'FeatureCollection',
+    features,
   }
 }
 
@@ -224,6 +248,7 @@ export function WorldMap({
   const orbitRafRef = useRef<number | null>(null)
   const [isOrbiting, setIsOrbiting] = useState(true)
   const [terrain, setTerrain] = useState<MapTerrain>('satellite')
+  const lastStyleKeyRef = useRef<string>('')
 
   const isDarkLabels =
     terrain === 'satellite' ||
@@ -233,7 +258,7 @@ export function WorldMap({
   darkLabelsRef.current = isDarkLabels
 
   const geoJSON = useMemo(
-    () => buildGeoJSON(devices, focusedDeviceId, pulseStartsRef.current, performance.now()),
+    () => buildGeoJSON(devices, focusedDeviceId),
     [devices, focusedDeviceId],
   )
   const geoJSONRef = useRef<DeviceFeatureCollection>(geoJSON)
@@ -250,7 +275,9 @@ export function WorldMap({
       zoom: 1.6,
       minZoom: 1.2,
       maxZoom: 12,
+      maxTileCacheZoomLevels: 5,
     })
+    lastStyleKeyRef.current = `${terrain}:${projection}`
 
     const ZOOM_STEP = 3.9 // ~15x linear scale per click (2^3.9 ≈ 14.9x)
     const customNavControl: maplibregl.IControl = {
@@ -305,12 +332,18 @@ export function WorldMap({
         })
       }
 
+      if (!map.getSource(PULSE_SOURCE_ID)) {
+        map.addSource(PULSE_SOURCE_ID, {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        })
+      }
+
       if (!map.getLayer(PULSE_LAYER_ID)) {
         map.addLayer({
           id: PULSE_LAYER_ID,
           type: 'circle',
-          source: SOURCE_ID,
-          filter: ['==', ['get', 'pulsing'], true],
+          source: PULSE_SOURCE_ID,
           paint: {
             'circle-radius': ['get', 'pulseRadius'],
             'circle-color': ['get', 'color'],
@@ -458,9 +491,9 @@ export function WorldMap({
       }
 
       const map = mapRef.current
-      const src = map?.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined
+      const src = map?.getSource(PULSE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined
       if (src) {
-        src.setData(buildGeoJSON(devicesRef.current, focusedRef.current, pulseStartsRef.current, ts))
+        src.setData(buildPulseGeoJSON(devicesRef.current, pulseStartsRef.current, ts))
       }
 
       if (Object.keys(pulseStartsRef.current).length > 0) {
@@ -477,6 +510,9 @@ export function WorldMap({
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
+    const styleKey = `${terrain}:${projection}`
+    if (lastStyleKeyRef.current === styleKey) return
+    lastStyleKeyRef.current = styleKey
     map.setStyle(getTerrainStyle(terrain, projection))
   }, [projection, terrain])
 
@@ -508,13 +544,18 @@ export function WorldMap({
 
     const stopOnInteract = () => setIsOrbiting(false)
     map.on('dragstart', stopOnInteract)
+    map.on('wheel', stopOnInteract)
+    map.on('touchstart', stopOnInteract)
+    map.on('zoomstart', stopOnInteract)
 
     const spin = (ts: number) => {
       const dt = (ts - lastTs) / 1000
       lastTs = ts
-      const c = map.getCenter()
-      const nextLng = ((c.lng + degreesPerSec * dt + 180) % 360) - 180
-      map.jumpTo({ center: [nextLng, c.lat] })
+      if (!map.isZooming()) {
+        const c = map.getCenter()
+        const nextLng = ((c.lng + degreesPerSec * dt + 180) % 360) - 180
+        map.jumpTo({ center: [nextLng, c.lat] })
+      }
       orbitRafRef.current = requestAnimationFrame(spin)
     }
 
@@ -522,6 +563,9 @@ export function WorldMap({
 
     return () => {
       map.off('dragstart', stopOnInteract)
+      map.off('wheel', stopOnInteract)
+      map.off('touchstart', stopOnInteract)
+      map.off('zoomstart', stopOnInteract)
       if (orbitRafRef.current !== null) {
         cancelAnimationFrame(orbitRafRef.current)
         orbitRafRef.current = null
@@ -534,12 +578,13 @@ export function WorldMap({
     const map = mapRef.current
     if (!map) return
 
-    if (selectedLocations.length > 0 && devices.length > 0) {
-      if (devices.length === 1) {
-        map.flyTo({ center: [devices[0].lng, devices[0].lat], zoom: 5, duration: 700 })
+    const currentDevices = devicesRef.current
+    if (selectedLocations.length > 0 && currentDevices.length > 0) {
+      if (currentDevices.length === 1) {
+        map.flyTo({ center: [currentDevices[0].lng, currentDevices[0].lat], zoom: 5, duration: 700 })
       } else {
         const bounds = new maplibregl.LngLatBounds()
-        devices.forEach((d) => bounds.extend([d.lng, d.lat]))
+        currentDevices.forEach((d) => bounds.extend([d.lng, d.lat]))
         map.fitBounds(bounds, {
           padding: { top: 88, right: 370, bottom: 32, left: 32 },
           maxZoom: 6,
@@ -551,7 +596,7 @@ export function WorldMap({
     }
 
     prevSelectionLenRef.current = selectedLocations.length
-  }, [selectedLocations, devices])
+  }, [selectedLocations])
 
   // Refocus map to show the whole world when requested
   useEffect(() => {

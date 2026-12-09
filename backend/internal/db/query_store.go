@@ -80,11 +80,12 @@ func (s *TimescaleStore) ListDevices(ctx context.Context, filter QueryFilter) ([
 	f := normalizeFilter(filter)
 
 	args := []any{f.ActiveWindow.Milliseconds()}
+	var devWhere []string
 	var where []string
 
 	if len(f.DeviceIDs) > 0 {
 		args = append(args, f.DeviceIDs)
-		where = append(where, fmt.Sprintf("external_id = ANY($%d::text[])", len(args)))
+		devWhere = append(devWhere, fmt.Sprintf("d.external_id = ANY($%d::text[])", len(args)))
 	}
 	if f.Status != "" {
 		args = append(args, f.Status)
@@ -98,6 +99,11 @@ func (s *TimescaleStore) ListDevices(ctx context.Context, filter QueryFilter) ([
 		ts:   "updated_at",
 	}, f)
 
+	devWhereSQL := ""
+	if len(devWhere) > 0 {
+		devWhereSQL = "WHERE " + strings.Join(devWhere, " AND ")
+	}
+
 	whereSQL := ""
 	if len(where) > 0 {
 		whereSQL = "WHERE " + strings.Join(where, " AND ")
@@ -110,7 +116,7 @@ func (s *TimescaleStore) ListDevices(ctx context.Context, filter QueryFilter) ([
 	var cteSQL string
 	if f.From == nil && f.To == nil {
 		// Fast path: read denormalized latest_* columns directly from devices.
-		cteSQL = `
+		cteSQL = fmt.Sprintf(`
 WITH latest_devices AS (
 	SELECT
 		d.external_id,
@@ -126,9 +132,20 @@ WITH latest_devices AS (
 		END AS status,
 		COALESCE(d.latest_time, d.registered_at) AS updated_at
 	FROM devices d
-)`
+	%s
+)`, devWhereSQL)
 	} else {
-		cteSQL = `
+		var latWhere []string
+		latWhere = append(latWhere, "r.device_id = d.id")
+		if f.From != nil {
+			args = append(args, *f.From)
+			latWhere = append(latWhere, fmt.Sprintf("r.time >= $%d", len(args)))
+		}
+		if f.To != nil {
+			args = append(args, *f.To)
+			latWhere = append(latWhere, fmt.Sprintf("r.time <= $%d", len(args)))
+		}
+		cteSQL = fmt.Sprintf(`
 WITH latest_devices AS (
 	SELECT
 		d.external_id,
@@ -147,11 +164,12 @@ WITH latest_devices AS (
 	LEFT JOIN LATERAL (
 		SELECT time, temperature_c, humidity_pct, latitude, longitude, received_at
 		FROM sensor_readings r
-		WHERE r.device_id = d.id
+		WHERE %s
 		ORDER BY time DESC, sequence_no DESC
 		LIMIT 1
 	) lr ON TRUE
-)`
+	%s
+)`, strings.Join(latWhere, " AND "), devWhereSQL)
 	}
 
 	query := fmt.Sprintf(`
@@ -177,7 +195,7 @@ LIMIT $%d OFFSET $%d
 	}
 	defer rows.Close()
 
-	devices := make([]DeviceSnapshot, 0)
+	devices := make([]DeviceSnapshot, 0, min(f.Limit, 100))
 	for rows.Next() {
 		var item DeviceSnapshot
 		if err := rows.Scan(
@@ -257,7 +275,7 @@ LIMIT $%d OFFSET $%d
 	}
 	defer rows.Close()
 
-	readings := make([]ReadingRecord, 0)
+	readings := make([]ReadingRecord, 0, min(f.Limit, 100))
 	for rows.Next() {
 		var item ReadingRecord
 		if err := rows.Scan(

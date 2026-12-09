@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,7 +17,13 @@ func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 
-	cfg.MaxConns = 10
+	maxConns := int32(20)
+	if raw := os.Getenv("DB_MAX_CONNS"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			maxConns = int32(parsed)
+		}
+	}
+	cfg.MaxConns = maxConns
 	cfg.MinConns = 1
 	cfg.MaxConnLifetime = 30 * time.Minute
 

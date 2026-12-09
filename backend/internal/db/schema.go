@@ -50,6 +50,12 @@ ALTER TABLE sensor_readings SET (
 );
 
 SELECT add_compression_policy('sensor_readings', INTERVAL '1 day', if_not_exists => TRUE);
+
+CREATE INDEX IF NOT EXISTS idx_sensor_readings_time_seq
+	ON sensor_readings (time DESC, sequence_no DESC);
+
+CREATE INDEX IF NOT EXISTS idx_devices_updated_at
+	ON devices (COALESCE(latest_time, registered_at) DESC, external_id ASC);
 `
 
 // EnsureSchema idempotently creates tables, latest columns, hypertable, and compression policy.

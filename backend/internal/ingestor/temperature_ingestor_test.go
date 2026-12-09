@@ -241,3 +241,28 @@ func TestIngestorDropsWhenQueueFull(t *testing.T) {
 		t.Fatalf("expected Dropped=1, got %d", got)
 	}
 }
+
+func BenchmarkIngestorEnqueueAndFlush(b *testing.B) {
+	store := newMockReadingStore()
+	ing := ingestor.NewTemperatureIngestor(store, discardLogger(), ingestor.Options{
+		Workers:       4,
+		QueueSize:     8192,
+		BatchSize:     500,
+		FlushInterval: 50 * time.Millisecond,
+	})
+	ing.Start()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = ing.Stop(ctx)
+	}()
+
+	payload := []byte(`{"device_id":"sim-1","timestamp":"2026-12-09T18:00:00Z","sequence_no":1,"temperature_c":22.5,"humidity_pct":55.2,"location":{"latitude":12.9716,"longitude":77.5946}}`)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for !ing.Enqueue(payload) {
+			time.Sleep(50 * time.Microsecond)
+		}
+	}
+}

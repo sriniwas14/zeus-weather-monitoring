@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	json "github.com/goccy/go-json"
 	"github.com/mutablelogic/go-mosquitto/pkg/mosquitto"
 	"github.com/zeus-monitoring/backend/internal/config"
 	"github.com/zeus-monitoring/backend/internal/controllers"

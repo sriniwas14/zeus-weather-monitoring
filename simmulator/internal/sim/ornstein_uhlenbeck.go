@@ -15,6 +15,12 @@ type OUProcess struct {
 	Sigma float64
 	Min   float64
 	Max   float64
+
+	cachedDt     float64
+	cachedTheta  float64
+	cachedSigma  float64
+	cachedDecay  float64
+	cachedStdDev float64
 }
 
 // Step advances the process by dtSeconds using the exact discrete-time transition.
@@ -23,13 +29,23 @@ func (p *OUProcess) Step(dtSeconds float64, rng *rand.Rand) float64 {
 		return p.Value
 	}
 
-	decay := math.Exp(-p.Theta * dtSeconds)
-	meanPart := p.Value*decay + p.Mean*(1.0-decay)
+	if dtSeconds != p.cachedDt || p.Theta != p.cachedTheta || p.Sigma != p.cachedSigma {
+		p.cachedDecay = math.Exp(-p.Theta * dtSeconds)
+		if p.Sigma > 0 && p.Theta > 0 {
+			p.cachedStdDev = p.Sigma * math.Sqrt((1.0-math.Exp(-2.0*p.Theta*dtSeconds))/(2.0*p.Theta))
+		} else {
+			p.cachedStdDev = 0
+		}
+		p.cachedDt = dtSeconds
+		p.cachedTheta = p.Theta
+		p.cachedSigma = p.Sigma
+	}
+
+	meanPart := p.Value*p.cachedDecay + p.Mean*(1.0-p.cachedDecay)
 
 	var noisePart float64
-	if p.Sigma > 0 && p.Theta > 0 {
-		stdDev := p.Sigma * math.Sqrt((1.0-math.Exp(-2.0*p.Theta*dtSeconds))/(2.0*p.Theta))
-		noisePart = stdDev * rng.NormFloat64()
+	if p.cachedStdDev > 0 {
+		noisePart = p.cachedStdDev * rng.NormFloat64()
 	}
 
 	next := meanPart + noisePart
@@ -136,8 +152,13 @@ func newSensorState(initRng, stepRng *rand.Rand, bounds GeoBounds) *SensorState 
 
 // Tick advances temperature and humidity by 1 second using Ornstein-Uhlenbeck progression.
 func (s *SensorState) Tick() {
-	s.Temperature.Step(1.0, s.rng)
-	s.Humidity.Step(1.0, s.rng)
+	s.TickBy(1.0)
+}
+
+// TickBy advances temperature and humidity by dtSeconds using Ornstein-Uhlenbeck progression.
+func (s *SensorState) TickBy(dtSeconds float64) {
+	s.Temperature.Step(dtSeconds, s.rng)
+	s.Humidity.Step(dtSeconds, s.rng)
 }
 
 // NextSequence increments and returns the monotonic message sequence number.

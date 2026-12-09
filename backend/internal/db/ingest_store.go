@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zeus-monitoring/backend/internal/models"
 )
@@ -145,11 +146,47 @@ func (s *TimescaleStore) InsertReadingsBatch(ctx context.Context, readings []mod
 		lons[i] = r.Longitude
 	}
 
-	if _, err := s.pool.Exec(ctx, insertReadingsBatchSQL, times, deviceIDs, seqNos, temps, humidities, lats, lons); err != nil {
-		return fmt.Errorf("insert sensor readings batch: %w", err)
+	latestByDevice := make(map[int64]models.SensorReading, len(readings))
+	for _, r := range readings {
+		cur, ok := latestByDevice[r.DeviceID]
+		if !ok || r.Time.After(cur.Time) || (r.Time.Equal(cur.Time) && r.SequenceNo > cur.SequenceNo) {
+			latestByDevice[r.DeviceID] = r
+		}
 	}
 
-	return s.updateDeviceLatest(ctx, readings)
+	n := len(latestByDevice)
+	ids := make([]int64, 0, n)
+	uTimes := make([]time.Time, 0, n)
+	seqs := make([]int64, 0, n)
+	uTemps := make([]float32, 0, n)
+	hums := make([]float32, 0, n)
+	uLats := make([]*float32, 0, n)
+	uLons := make([]*float32, 0, n)
+
+	for _, r := range latestByDevice {
+		ids = append(ids, r.DeviceID)
+		uTimes = append(uTimes, r.Time)
+		seqs = append(seqs, r.SequenceNo)
+		uTemps = append(uTemps, r.TemperatureC)
+		hums = append(hums, r.HumidityPct)
+		uLats = append(uLats, r.Latitude)
+		uLons = append(uLons, r.Longitude)
+	}
+
+	batch := &pgx.Batch{}
+	batch.Queue(insertReadingsBatchSQL, times, deviceIDs, seqNos, temps, humidities, lats, lons)
+	batch.Queue(updateDeviceLatestSQL, ids, uTimes, seqs, uTemps, hums, uLats, uLons)
+
+	br := s.pool.SendBatch(ctx, batch)
+	defer br.Close()
+
+	if _, err := br.Exec(); err != nil {
+		return fmt.Errorf("insert sensor readings batch: %w", err)
+	}
+	if _, err := br.Exec(); err != nil {
+		return fmt.Errorf("update device latest: %w", err)
+	}
+	return nil
 }
 
 const updateDeviceLatestSQL = `
@@ -174,37 +211,3 @@ FROM UNNEST(
 WHERE d.id = v.id
   AND (d.latest_time IS NULL OR v.t >= d.latest_time)
 `
-
-func (s *TimescaleStore) updateDeviceLatest(ctx context.Context, readings []models.SensorReading) error {
-	latestByDevice := make(map[int64]models.SensorReading, len(readings))
-	for _, r := range readings {
-		cur, ok := latestByDevice[r.DeviceID]
-		if !ok || r.Time.After(cur.Time) || (r.Time.Equal(cur.Time) && r.SequenceNo > cur.SequenceNo) {
-			latestByDevice[r.DeviceID] = r
-		}
-	}
-
-	n := len(latestByDevice)
-	ids := make([]int64, 0, n)
-	times := make([]time.Time, 0, n)
-	seqs := make([]int64, 0, n)
-	temps := make([]float32, 0, n)
-	hums := make([]float32, 0, n)
-	lats := make([]*float32, 0, n)
-	lons := make([]*float32, 0, n)
-
-	for _, r := range latestByDevice {
-		ids = append(ids, r.DeviceID)
-		times = append(times, r.Time)
-		seqs = append(seqs, r.SequenceNo)
-		temps = append(temps, r.TemperatureC)
-		hums = append(hums, r.HumidityPct)
-		lats = append(lats, r.Latitude)
-		lons = append(lons, r.Longitude)
-	}
-
-	if _, err := s.pool.Exec(ctx, updateDeviceLatestSQL, ids, times, seqs, temps, hums, lats, lons); err != nil {
-		return fmt.Errorf("update device latest: %w", err)
-	}
-	return nil
-}

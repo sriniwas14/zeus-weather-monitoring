@@ -30,8 +30,8 @@ type LocationPayload struct {
 // TemperaturePayload represents the JSON payload published on the MQTT temperature topic.
 type TemperaturePayload struct {
 	DeviceID     string           `json:"device_id"`
-	Timestamp    *time.Time       `json:"timestamp"`
-	SequenceNo   *int64           `json:"sequence_no,omitempty"`
+	Timestamp    time.Time        `json:"timestamp"`
+	SequenceNo   int64            `json:"sequence_no,omitempty"`
 	TemperatureC *float32         `json:"temperature_c"`
 	HumidityPct  *float32         `json:"humidity_pct"`
 	Location     *LocationPayload `json:"location,omitempty"`
@@ -86,7 +86,8 @@ type TemperatureIngestor struct {
 	logger *slog.Logger
 	opts   Options
 
-	queue chan []byte
+	queue   chan *[]byte
+	bufPool sync.Pool
 
 	mu     sync.RWMutex
 	closed bool
@@ -114,8 +115,14 @@ func NewTemperatureIngestor(store db.ReadingStore, logger *slog.Logger, opts Opt
 		store:       store,
 		logger:      logger,
 		opts:        o,
-		queue:       make(chan []byte, o.QueueSize),
+		queue:       make(chan *[]byte, o.QueueSize),
 		deviceCache: make(map[string]int64),
+		bufPool: sync.Pool{
+			New: func() any {
+				b := make([]byte, 0, 256)
+				return &b
+			},
+		},
 	}
 }
 
@@ -153,13 +160,16 @@ func (i *TemperatureIngestor) Enqueue(payload []byte) bool {
 		return false
 	}
 
-	msg := make([]byte, len(payload))
-	copy(msg, payload)
+	buf := i.bufPool.Get().(*[]byte)
+	*buf = append((*buf)[:0], payload...)
 
 	select {
-	case i.queue <- msg:
+	case i.queue <- buf:
 		return true
 	default:
+		if cap(*buf) <= 4096 {
+			i.bufPool.Put(buf)
+		}
 		dropped := i.dropped.Add(1)
 		if dropped == 1 || dropped%100 == 0 {
 			i.logger.Warn("temperature ingest queue full, dropping message", "dropped_total", dropped, "queue_size", i.opts.QueueSize)
@@ -226,7 +236,10 @@ func (i *TemperatureIngestor) runWorker(_ int) {
 				return
 			}
 
-			item, err := parseTemperaturePayload(msg)
+			item, err := parseTemperaturePayload(*msg)
+			if cap(*msg) <= 4096 {
+				i.bufPool.Put(msg)
+			}
 			if err != nil {
 				i.parseErrors.Add(1)
 				i.logger.Warn("invalid temperature payload", "error", err)
@@ -254,9 +267,14 @@ func (i *TemperatureIngestor) flush(batch []parsedReading) {
 	}
 
 	readings := make([]models.SensorReading, 0, len(batch))
-	liveReadings := make([]live.LiveReading, 0, len(batch))
+	var liveReadings []live.LiveReading
+	if i.opts.LivePublisher != nil {
+		liveReadings = make([]live.LiveReading, 0, len(batch))
+	}
+
+	i.cacheMu.RLock()
 	for _, item := range batch {
-		devID, ok := i.lookupDeviceID(item.externalID)
+		devID, ok := i.deviceCache[item.externalID]
 		if !ok {
 			i.dbErrors.Add(1)
 			i.logger.Error("missing resolved device id", "external_id", item.externalID)
@@ -284,6 +302,7 @@ func (i *TemperatureIngestor) flush(batch []parsedReading) {
 			liveReadings = append(liveReadings, lr)
 		}
 	}
+	i.cacheMu.RUnlock()
 
 	if len(readings) == 0 {
 		return
@@ -335,13 +354,6 @@ func (i *TemperatureIngestor) ensureDeviceIDs(ctx context.Context, batch []parse
 	return nil
 }
 
-func (i *TemperatureIngestor) lookupDeviceID(externalID string) (int64, bool) {
-	i.cacheMu.RLock()
-	defer i.cacheMu.RUnlock()
-	id, ok := i.deviceCache[externalID]
-	return id, ok
-}
-
 func parseTemperaturePayload(raw []byte) (parsedReading, error) {
 	var p TemperaturePayload
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -360,14 +372,11 @@ func parseTemperaturePayload(raw []byte) (parsedReading, error) {
 	}
 
 	readingTime := time.Now().UTC()
-	if p.Timestamp != nil && !p.Timestamp.IsZero() {
+	if !p.Timestamp.IsZero() {
 		readingTime = p.Timestamp.UTC()
 	}
 
-	var seqNo int64
-	if p.SequenceNo != nil {
-		seqNo = *p.SequenceNo
-	}
+	seqNo := p.SequenceNo
 
 	var lat, lon *float32
 	if p.Location != nil {

@@ -98,8 +98,12 @@ func (h *Hub) Publish(readings []LiveReading) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	for _, r := range readings {
-		for _, sub := range h.subscribers {
+	if len(h.subscribers) == 0 {
+		return
+	}
+
+	for _, sub := range h.subscribers {
+		for _, r := range readings {
 			if !sub.filter.matches(r) {
 				continue
 			}
