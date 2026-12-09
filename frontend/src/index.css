@@ -615,18 +615,6 @@ body,
   cursor: pointer;
 }
 
-@media (max-width: 768px) {
-  .location-search {
-    width: 220px;
-  }
-
-  .device-sidebar {
-    width: calc(100% - 32px);
-    top: auto;
-    height: 240px;
-  }
-}
-
 /* 3/4th Device Detail Dialog */
 .device-dialog-backdrop {
   position: fixed;
@@ -865,13 +853,6 @@ body,
   color: #ef4444;
 }
 
-@media (max-width: 768px) {
-  .device-dialog {
-    width: 94vw;
-    height: 85vh;
-  }
-}
-
 /* Time Filter Bar */
 .time-filter-bar {
   display: flex;
@@ -944,4 +925,173 @@ body,
 .time-input:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+/* Responsive / Mobile Layout */
+@media (max-width: 960px) {
+  .top-toolbar {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .toolbar-left {
+    max-width: 100%;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .location-search {
+    flex: 1 1 200px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .time-filter-bar {
+    width: 100%;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .time-presets {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .time-presets::-webkit-scrollbar {
+    display: none;
+  }
+
+  .time-preset-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .time-input-group {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .time-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .toolbar-right {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .theme-toggle {
+    height: 36px;
+    padding: 0 11px;
+    font-size: 12px;
+    border-radius: 10px;
+  }
+
+  .device-sidebar {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+    height: 32vh;
+    min-height: 170px;
+    max-height: 250px;
+  }
+
+  .maplibregl-ctrl-bottom-left {
+    bottom: calc(32vh + 16px) !important;
+    left: 4px !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .brand-badge {
+    height: 38px;
+    padding: 0 10px;
+  }
+
+  .search-input-wrap {
+    height: 38px;
+  }
+
+  .toolbar-right {
+    justify-content: space-between;
+  }
+
+  .toolbar-right .theme-toggle {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .device-dialog-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .device-dialog {
+    width: 100vw;
+    height: 90vh;
+    max-width: none;
+    max-height: none;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .device-dialog-header {
+    padding: 14px 16px 0;
+  }
+
+  .device-dialog-name {
+    font-size: 17px;
+  }
+
+  .device-dialog-details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .detail-chip {
+    padding: 6px 8px;
+  }
+
+  .detail-value {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .device-dialog-tabs {
+    margin-top: 10px;
+  }
+
+  .dialog-tab {
+    flex: 1;
+    text-align: center;
+    padding: 8px 12px;
+  }
+
+  .device-dialog-body {
+    padding: 12px 14px;
+  }
+
+  .dialog-chart-wrap {
+    min-height: 200px;
+  }
+
+  .readings-table th,
+  .readings-table td {
+    white-space: nowrap;
+  }
 }
