@@ -96,7 +96,9 @@ func main() {
 				enabled.Store(next)
 				logger.Info("device order applied", "device_id", order.DeviceID, "enabled", next)
 			})
-			tok.Wait()
+			if !waitTokenWithContext(ctx, tok) {
+				return
+			}
 			if err := tok.Error(); err != nil {
 				logger.Warn("failed to subscribe to order topic", "topic", orderTopic, "error", err)
 			}
@@ -140,8 +142,10 @@ func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, clie
 		"initial_humidity_pct", round2(state.Humidity.Value),
 	)
 
-	if err := registerDevice(client, cfg, deviceID, state); err != nil {
-		logger.Error("failed to register device", "device_id", deviceID, "topic", cfg.ConnectionTopicFor(deviceID), "error", err)
+	if err := registerDevice(ctx, client, cfg, deviceID, state); err != nil {
+		if ctx.Err() == nil {
+			logger.Error("failed to register device", "device_id", deviceID, "topic", cfg.ConnectionTopicFor(deviceID), "error", err)
+		}
 		return
 	}
 	logger.Info("device registered", "device_id", deviceID, "topic", cfg.ConnectionTopicFor(deviceID))
@@ -176,15 +180,22 @@ func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, clie
 
 func connectWithContext(ctx context.Context, client mqtt.Client) error {
 	tok := client.Connect()
-	for !tok.WaitTimeout(250 * time.Millisecond) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	if !waitTokenWithContext(ctx, tok) {
+		return ctx.Err()
 	}
 	return tok.Error()
 }
 
-func registerDevice(client mqtt.Client, cfg config.Config, deviceID string, state *sim.SensorState) error {
+func waitTokenWithContext(ctx context.Context, tok mqtt.Token) bool {
+	for !tok.WaitTimeout(250 * time.Millisecond) {
+		if ctx.Err() != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func registerDevice(ctx context.Context, client mqtt.Client, cfg config.Config, deviceID string, state *sim.SensorState) error {
 	payload := registrationPayload{
 		DeviceID:   deviceID,
 		DeviceType: cfg.DeviceType,
@@ -195,7 +206,7 @@ func registerDevice(client mqtt.Client, cfg config.Config, deviceID string, stat
 			Longitude: round4(state.Longitude),
 		},
 	}
-	return publishJSON(client, cfg.ConnectionTopicFor(deviceID), payload)
+	return publishJSON(ctx, client, cfg.ConnectionTopicFor(deviceID), payload)
 }
 
 func publishReading(client mqtt.Client, cfg config.Config, deviceID string, state *sim.SensorState) error {
@@ -219,13 +230,15 @@ func publishReading(client mqtt.Client, cfg config.Config, deviceID string, stat
 	return nil
 }
 
-func publishJSON(client mqtt.Client, topic string, payload any) error {
+func publishJSON(ctx context.Context, client mqtt.Client, topic string, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	tok := client.Publish(topic, 1, false, data)
-	tok.Wait()
+	if !waitTokenWithContext(ctx, tok) {
+		return ctx.Err()
+	}
 	return tok.Error()
 }
 
