@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchActiveDevices, setDevicePower, subscribeLiveReadings, type TimeRangeFilter } from './api/devices'
-import { DeviceDetailDialog } from './components/DeviceDetailDialog'
 import { DeviceSidebar } from './components/DeviceSidebar'
 import { LocationToolbar } from './components/LocationToolbar'
 import { WorldMap, type MapProjection, type Theme } from './components/WorldMap'
 import type { Device } from './types/device'
 
+const DeviceDetailDialog = lazy(() =>
+  import('./components/DeviceDetailDialog').then((m) => ({ default: m.DeviceDetailDialog })),
+)
+
 export function App() {
   const [theme, setTheme] = useState<Theme>('light')
   const [projection, setProjection] = useState<MapProjection>('mercator')
-  const [devices, setDevices] = useState<Device[]>([])
+  const [devicesById, setDevicesById] = useState<Record<string, Device>>({})
   const [selectedLocations, setSelectedLocations] = useState<string[]>([])
   const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null)
   const [dialogDeviceId, setDialogDeviceId] = useState<string | null>(null)
@@ -20,6 +23,7 @@ export function App() {
   const [pulsingDevices, setPulsingDevices] = useState<Record<string, number>>({})
   const [pendingPowerIds, setPendingPowerIds] = useState<Record<string, boolean>>({})
   const pulseTimersRef = useRef<Record<string, number>>({})
+  const pulseSeqRef = useRef(0)
 
   const timeRange = useMemo<TimeRangeFilter>(() => {
     const range: TimeRangeFilter = {}
@@ -39,7 +43,11 @@ export function App() {
 
     fetchActiveDevices(timeRange, controller.signal)
       .then((initial) => {
-        setDevices(initial)
+        const next: Record<string, Device> = {}
+        for (const d of initial) {
+          next[d.id] = d
+        }
+        setDevicesById(next)
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
@@ -55,34 +63,39 @@ export function App() {
   useEffect(() => {
     if (timeRange.to) return
 
-    const unsubscribe = subscribeLiveReadings((incoming) => {
-      setDevices((prev) => {
-        const idx = prev.findIndex((d) => d.id === incoming.id)
-        if (idx === -1) {
-          return [incoming, ...prev]
+    const unsubscribe = subscribeLiveReadings((incomingList) => {
+      setDevicesById((prev) => {
+        const next = { ...prev }
+        for (const incoming of incomingList) {
+          next[incoming.id] = incoming
         }
-        const next = [...prev]
-        next[idx] = incoming
         return next
       })
 
-      setPulsingDevices((prev) => ({
-        ...prev,
-        [incoming.id]: (prev[incoming.id] ?? 0) + 1,
-      }))
-      const existingTimer = pulseTimersRef.current[incoming.id]
-      if (existingTimer) {
-        window.clearTimeout(existingTimer)
+      setPulsingDevices((prev) => {
+        const next = { ...prev }
+        for (const incoming of incomingList) {
+          pulseSeqRef.current += 1
+          next[incoming.id] = pulseSeqRef.current
+        }
+        return next
+      })
+
+      for (const incoming of incomingList) {
+        const existingTimer = pulseTimersRef.current[incoming.id]
+        if (existingTimer) {
+          window.clearTimeout(existingTimer)
+        }
+        pulseTimersRef.current[incoming.id] = window.setTimeout(() => {
+          setPulsingDevices((prev) => {
+            if (!(incoming.id in prev)) return prev
+            const next = { ...prev }
+            delete next[incoming.id]
+            return next
+          })
+          delete pulseTimersRef.current[incoming.id]
+        }, 1150)
       }
-      pulseTimersRef.current[incoming.id] = window.setTimeout(() => {
-        setPulsingDevices((prev) => {
-          if (!(incoming.id in prev)) return prev
-          const next = { ...prev }
-          delete next[incoming.id]
-          return next
-        })
-        delete pulseTimersRef.current[incoming.id]
-      }, 1150)
     })
 
     return () => {
@@ -97,16 +110,16 @@ export function App() {
 
     const interval = window.setInterval(() => {
       const cutoff = Date.now() - 60_000
-      setDevices((prev) => {
+      setDevicesById((prev) => {
         let changed = false
-        const next = prev.map((d) => {
+        const next: Record<string, Device> = { ...prev }
+        for (const [id, d] of Object.entries(prev)) {
           const ts = new Date(d.updatedAt).getTime()
           if (d.status === 'active' && !Number.isNaN(ts) && ts < cutoff) {
             changed = true
-            return { ...d, status: 'offline' as const }
+            next[id] = { ...d, status: 'offline' }
           }
-          return d
-        })
+        }
         return changed ? next : prev
       })
     }, 15_000)
@@ -114,7 +127,8 @@ export function App() {
     return () => window.clearInterval(interval)
   }, [timeRange.to])
 
-  const activeDevices = useMemo(() => devices, [devices])
+  const devices = useMemo(() => Object.values(devicesById), [devicesById])
+  const activeDevices = devices
 
   const locationOptions = useMemo(() => {
     const seen = new Set<string>()
@@ -155,13 +169,14 @@ export function App() {
     setPendingPowerIds((prev) => ({ ...prev, [deviceId]: true }))
     try {
       await setDevicePower(deviceId, nextEnabled)
-      setDevices((prev) =>
-        prev.map((d) =>
-          d.id === deviceId
-            ? { ...d, status: nextEnabled ? 'active' : 'offline' }
-            : d,
-        ),
-      )
+      setDevicesById((prev) => {
+        const cur = prev[deviceId]
+        if (!cur) return prev
+        return {
+          ...prev,
+          [deviceId]: { ...cur, status: nextEnabled ? 'active' : 'offline' },
+        }
+      })
     } catch (err) {
       console.error('Failed to toggle device power:', err)
     } finally {
@@ -173,10 +188,7 @@ export function App() {
     }
   }
 
-  const dialogDevice = useMemo(
-    () => devices.find((d) => d.id === dialogDeviceId) ?? null,
-    [devices, dialogDeviceId],
-  )
+  const dialogDevice = dialogDeviceId ? (devicesById[dialogDeviceId] ?? null) : null
 
   return (
     <div className="dashboard-shell" data-theme={theme}>
@@ -245,11 +257,13 @@ export function App() {
         onTogglePower={handleTogglePower}
       />
 
-      <DeviceDetailDialog
-        device={dialogDevice}
-        timeRange={timeRange}
-        onClose={() => setDialogDeviceId(null)}
-      />
+      <Suspense fallback={null}>
+        <DeviceDetailDialog
+          device={dialogDevice}
+          timeRange={timeRange}
+          onClose={() => setDialogDeviceId(null)}
+        />
+      </Suspense>
     </div>
   )
 }

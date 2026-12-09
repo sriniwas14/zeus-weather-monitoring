@@ -31,6 +31,16 @@ func newMockReadingStore() *mockReadingStore {
 	}
 }
 
+func (m *mockReadingStore) LoadAllDeviceIDs(_ context.Context) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]int64, len(m.devices))
+	for k, v := range m.devices {
+		out[k] = v
+	}
+	return out, nil
+}
+
 func (m *mockReadingStore) ResolveDevices(_ context.Context, externalIDs []string) (map[string]int64, error) {
 	m.resolveCalls.Add(1)
 	m.mu.Lock()

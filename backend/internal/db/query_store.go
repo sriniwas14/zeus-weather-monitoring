@@ -107,7 +107,28 @@ func (s *TimescaleStore) ListDevices(ctx context.Context, filter QueryFilter) ([
 	limitIdx := len(args) - 1
 	offsetIdx := len(args)
 
-	query := fmt.Sprintf(`
+	var cteSQL string
+	if f.From == nil && f.To == nil {
+		// Fast path: read denormalized latest_* columns directly from devices.
+		cteSQL = `
+WITH latest_devices AS (
+	SELECT
+		d.external_id,
+		d.device_type,
+		d.latest_latitude AS latitude,
+		d.latest_longitude AS longitude,
+		d.latest_temperature_c AS temperature_c,
+		d.latest_humidity_pct AS humidity_pct,
+		CASE
+			WHEN d.latest_time IS NOT NULL AND COALESCE(d.latest_received_at, d.latest_time) >= NOW() - ($1::bigint * INTERVAL '1 millisecond')
+				THEN 'active'
+			ELSE 'offline'
+		END AS status,
+		COALESCE(d.latest_time, d.registered_at) AS updated_at
+	FROM devices d
+)`
+	} else {
+		cteSQL = `
 WITH latest_devices AS (
 	SELECT
 		d.external_id,
@@ -130,7 +151,11 @@ WITH latest_devices AS (
 		ORDER BY time DESC, sequence_no DESC
 		LIMIT 1
 	) lr ON TRUE
-)
+)`
+	}
+
+	query := fmt.Sprintf(`
+%s
 SELECT
 	external_id,
 	device_type,
@@ -144,7 +169,7 @@ FROM latest_devices
 %s
 ORDER BY updated_at DESC, external_id ASC
 LIMIT $%d OFFSET $%d
-`, whereSQL, limitIdx, offsetIdx)
+`, cteSQL, whereSQL, limitIdx, offsetIdx)
 
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {

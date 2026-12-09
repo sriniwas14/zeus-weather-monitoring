@@ -14,6 +14,7 @@ import (
 type LiveController struct {
 	hub               *live.Hub
 	keepaliveInterval time.Duration
+	coalesceInterval  time.Duration
 }
 
 // NewLiveController constructs a LiveController backed by the given live.Hub.
@@ -21,6 +22,7 @@ func NewLiveController(hub *live.Hub) *LiveController {
 	return &LiveController{
 		hub:               hub,
 		keepaliveInterval: 15 * time.Second,
+		coalesceInterval:  250 * time.Millisecond,
 	}
 }
 
@@ -73,8 +75,31 @@ func (c *LiveController) Stream(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprint(w, "event: connected\ndata: {\"status\":\"connected\"}\n\n")
 	flusher.Flush()
 
-	ticker := time.NewTicker(c.keepaliveInterval)
-	defer ticker.Stop()
+	flushTicker := time.NewTicker(c.coalesceInterval)
+	defer flushTicker.Stop()
+
+	keepaliveTicker := time.NewTicker(c.keepaliveInterval)
+	defer keepaliveTicker.Stop()
+
+	pending := make(map[string]live.LiveReading)
+
+	flushPending := func() {
+		if len(pending) == 0 {
+			return
+		}
+		batch := make([]live.LiveReading, 0, len(pending))
+		for _, r := range pending {
+			batch = append(batch, r)
+		}
+		clear(pending)
+
+		payload, err := json.Marshal(batch)
+		if err != nil {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "event: readings\ndata: %s\n\n", payload)
+		flusher.Flush()
+	}
 
 	for {
 		select {
@@ -82,15 +107,13 @@ func (c *LiveController) Stream(w http.ResponseWriter, r *http.Request) {
 			return
 		case reading, ok := <-ch:
 			if !ok {
+				flushPending()
 				return
 			}
-			payload, err := json.Marshal(reading)
-			if err != nil {
-				continue
-			}
-			_, _ = fmt.Fprintf(w, "event: reading\ndata: %s\n\n", payload)
-			flusher.Flush()
-		case <-ticker.C:
+			pending[reading.DeviceID] = reading
+		case <-flushTicker.C:
+			flushPending()
+		case <-keepaliveTicker.C:
 			_, _ = fmt.Fprint(w, ": keepalive\n\n")
 			flusher.Flush()
 		}

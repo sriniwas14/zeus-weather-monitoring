@@ -221,7 +221,7 @@ func TestLiveSSERoute(t *testing.T) {
 	})
 
 	var gotReading bool
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 10; i++ {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			t.Fatalf("read sse reading: %v", err)

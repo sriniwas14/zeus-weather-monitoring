@@ -106,18 +106,23 @@ export function DeviceDetailDialog({ device, timeRange, onClose }: DeviceDetailD
 
     const unsubscribe = timeRange?.to
       ? () => {}
-      : subscribeLiveReadings((incoming) => {
-          if (typeof incoming.humidityPct !== 'number') return
-          const nextPoint: SensorReading = {
-            id: incoming.id,
-            updatedAt: incoming.updatedAt,
-            sequenceNo: incoming.sequenceNo ?? 0,
-            temperatureC: incoming.temperatureC,
-            humidityPct: incoming.humidityPct,
-            lat: incoming.lat,
-            lng: incoming.lng,
+      : subscribeLiveReadings((incomingList) => {
+          const nextPoints: SensorReading[] = []
+          for (const incoming of incomingList) {
+            if (typeof incoming.humidityPct !== 'number') continue
+            nextPoints.push({
+              id: incoming.id,
+              updatedAt: incoming.updatedAt,
+              sequenceNo: incoming.sequenceNo ?? 0,
+              temperatureC: incoming.temperatureC,
+              humidityPct: incoming.humidityPct,
+              lat: incoming.lat,
+              lng: incoming.lng,
+            })
           }
-          setReadings((prev) => mergeReadings(prev, [nextPoint]))
+          if (nextPoints.length > 0) {
+            setReadings((prev) => mergeReadings(prev, nextPoints))
+          }
         }, deviceId)
 
     return () => {

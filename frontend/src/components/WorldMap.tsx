@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Device } from '../types/device'
@@ -26,14 +26,87 @@ const STYLE_URLS: Record<Theme, string> = {
   dark: `https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json${CARTO_QUERY}`,
 }
 
-function getTempBand(tempC: number): string {
-  if (tempC <= 5) return 'temp-cold'
-  if (tempC <= 20) return 'temp-mild'
-  if (tempC <= 27) return 'temp-warm'
-  return 'temp-hot'
+const SOURCE_ID = 'devices-source'
+const PULSE_LAYER_ID = 'devices-pulse'
+const CIRCLE_LAYER_ID = 'devices-circle'
+const LABEL_LAYER_ID = 'devices-label'
+
+function getTempColor(tempC: number): string {
+  if (tempC <= 5) return '#0284c7'
+  if (tempC <= 20) return '#0d9488'
+  if (tempC <= 27) return '#d97706'
+  return '#dc2626'
 }
 
-const SKULL_SVG = `<svg class="skull-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C7.03 2 3 5.8 3 10.5c0 2.9 1.54 5.45 3.9 6.98V20a1 1 0 0 0 1 1h1.5v-2h1.5v2h2.2v-2h1.5v2H16a1 1 0 0 0 1-1v-2.52C19.46 15.95 21 13.4 21 10.5 21 5.8 16.97 2 12 2Zm-3.25 10.5a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Zm6.5 0a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Z"/></svg>`
+type DeviceFeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Point, {
+  id: string
+  label: string
+  color: string
+  offline: boolean
+  focused: boolean
+  pulsing: boolean
+  pulseRadius: number
+  pulseOpacity: number
+  locationLabel: string
+  humidityText: string
+  temperatureText: string
+}>
+
+const PULSE_DURATION_MS = 1100
+
+function buildGeoJSON(
+  devices: Device[],
+  focusedDeviceId: string | null,
+  pulseStarts: Record<string, number>,
+  nowMs: number,
+): DeviceFeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: devices.map((d) => {
+      const isOffline = d.status === 'offline'
+      const isFocused = d.id === focusedDeviceId
+      const start = !isOffline ? pulseStarts[d.id] : undefined
+      let isPulsing = false
+      let pulseRadius = 7
+      let pulseOpacity = 0
+      if (start !== undefined) {
+        const rawT = Math.min(1, Math.max(0, (nowMs - start) / PULSE_DURATION_MS))
+        if (rawT < 1) {
+          isPulsing = true
+          const ease = 1 - Math.pow(1 - rawT, 3)
+          pulseRadius = 7 + ease * 20
+          pulseOpacity = 0.6 * (1 - ease)
+        }
+      }
+      const color = isOffline ? '#475569' : getTempColor(d.temperatureC)
+      const label = isOffline ? `☠ ${d.id}` : `${d.id} · ${d.temperatureC.toFixed(1)}°C`
+      const locationLabel = d.country ? `${d.locationName}, ${d.country}` : d.locationName
+      const humidityText =
+        typeof d.humidityPct === 'number' ? ` · ${d.humidityPct.toFixed(1)}% RH` : ''
+
+      return {
+        type: 'Feature',
+        geometry: {
+          type: 'Point',
+          coordinates: [d.lng, d.lat],
+        },
+        properties: {
+          id: d.id,
+          label,
+          color,
+          offline: isOffline,
+          focused: isFocused,
+          pulsing: isPulsing,
+          pulseRadius,
+          pulseOpacity,
+          locationLabel,
+          humidityText,
+          temperatureText: `${d.temperatureC.toFixed(1)}°C`,
+        },
+      }
+    }),
+  }
+}
 
 export function WorldMap({
   devices,
@@ -47,13 +120,36 @@ export function WorldMap({
 }: WorldMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const markersRef = useRef<maplibregl.Marker[]>([])
   const hoverPopupRef = useRef<maplibregl.Popup | null>(null)
   const prevSelectionLenRef = useRef<number>(0)
+
   const devicesRef = useRef<Device[]>(devices)
   devicesRef.current = devices
+  const focusedRef = useRef<string | null>(focusedDeviceId)
+  focusedRef.current = focusedDeviceId
   const projectionRef = useRef<MapProjection>(projection)
   projectionRef.current = projection
+  const themeRef = useRef<Theme>(theme)
+  themeRef.current = theme
+  const onSelectRef = useRef(onSelectDevice)
+  onSelectRef.current = onSelectDevice
+
+  const pulseStartsRef = useRef<Record<string, number>>({})
+  const prevPulseTokensRef = useRef<Record<string, number>>({})
+  const rafRef = useRef<number | null>(null)
+  const orbitRafRef = useRef<number | null>(null)
+  const [isOrbiting, setIsOrbiting] = useState(false)
+
+  const activeStyleTheme: Theme = projection === 'globe' ? 'light' : theme
+  const activeStyleRef = useRef<Theme>(activeStyleTheme)
+  activeStyleRef.current = activeStyleTheme
+
+  const geoJSON = useMemo(
+    () => buildGeoJSON(devices, focusedDeviceId, pulseStartsRef.current, performance.now()),
+    [devices, focusedDeviceId],
+  )
+  const geoJSONRef = useRef<DeviceFeatureCollection>(geoJSON)
+  geoJSONRef.current = geoJSON
 
   // Initialize MapLibre GL map once
   useEffect(() => {
@@ -61,7 +157,7 @@ export function WorldMap({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: STYLE_URLS[theme],
+      style: STYLE_URLS[activeStyleRef.current],
       center: [0, 20],
       zoom: 1.6,
       minZoom: 1.2,
@@ -70,117 +166,244 @@ export function WorldMap({
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-left')
 
-    map.on('style.load', () => {
-      map.setProjection({ type: projectionRef.current })
-    })
-
     const hoverPopup = new maplibregl.Popup({
       closeButton: false,
       closeOnClick: false,
-      offset: 18,
+      offset: 14,
       className: 'zeus-map-tooltip',
     })
+
+    const ensureLayers = () => {
+      if (!map.getSource(SOURCE_ID)) {
+        map.addSource(SOURCE_ID, {
+          type: 'geojson',
+          data: geoJSONRef.current,
+        })
+      }
+
+      if (!map.getLayer(PULSE_LAYER_ID)) {
+        map.addLayer({
+          id: PULSE_LAYER_ID,
+          type: 'circle',
+          source: SOURCE_ID,
+          filter: ['==', ['get', 'pulsing'], true],
+          paint: {
+            'circle-radius': ['get', 'pulseRadius'],
+            'circle-color': ['get', 'color'],
+            'circle-opacity': ['get', 'pulseOpacity'],
+          },
+        })
+      }
+
+      if (!map.getLayer(CIRCLE_LAYER_ID)) {
+        map.addLayer({
+          id: CIRCLE_LAYER_ID,
+          type: 'circle',
+          source: SOURCE_ID,
+          paint: {
+            'circle-radius': ['case', ['==', ['get', 'focused'], true], 10, 7],
+            'circle-color': ['get', 'color'],
+            'circle-opacity': ['case', ['==', ['get', 'offline'], true], 0.6, 0.95],
+            'circle-stroke-width': ['case', ['==', ['get', 'focused'], true], 3, 2],
+            'circle-stroke-color': '#ffffff',
+            'circle-stroke-opacity': ['case', ['==', ['get', 'offline'], true], 0.6, 0.95],
+          },
+        })
+      }
+
+      if (!map.getLayer(LABEL_LAYER_ID)) {
+        const isDark = activeStyleRef.current === 'dark'
+        map.addLayer({
+          id: LABEL_LAYER_ID,
+          type: 'symbol',
+          source: SOURCE_ID,
+          layout: {
+            'text-field': ['get', 'label'],
+            'text-size': 11.5,
+            'text-offset': [0, -1.5],
+            'text-anchor': 'bottom',
+            'text-allow-overlap': false,
+          },
+          paint: {
+            'text-color': isDark ? '#f8fafc' : '#0f172a',
+            'text-halo-color': isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.92)',
+            'text-halo-width': 1.5,
+            'text-opacity': ['case', ['==', ['get', 'offline'], true], 0.6, 1],
+          },
+        })
+      }
+    }
+
+    map.on('style.load', () => {
+      map.setProjection({ type: projectionRef.current })
+      ensureLayers()
+    })
+
+    const handleEnter = (e: maplibregl.MapLayerMouseEvent) => {
+      map.getCanvas().style.cursor = 'pointer'
+      const feature = e.features?.[0]
+      if (!feature || feature.geometry.type !== 'Point' || !feature.properties) return
+      const coords = feature.geometry.coordinates as [number, number]
+      const props = feature.properties as Record<string, string>
+
+      hoverPopup
+        .setLngLat(coords)
+        .setHTML(
+          `<div class="map-popup">
+            <div class="map-popup-loc">${props.locationLabel}</div>
+            <div class="map-popup-meta">ID: <strong>${props.id}</strong></div>
+            <div class="map-popup-temp">${props.temperatureText}${props.humidityText}</div>
+            <div class="map-popup-hint">Click to show history</div>
+          </div>`,
+        )
+        .addTo(map)
+    }
+
+    const handleLeave = () => {
+      map.getCanvas().style.cursor = ''
+      hoverPopup.remove()
+    }
+
+    const handleClick = (e: maplibregl.MapLayerMouseEvent) => {
+      const feature = e.features?.[0]
+      const id = feature?.properties?.id as string | undefined
+      if (id) {
+        hoverPopup.remove()
+        onSelectRef.current(id)
+      }
+    }
+
+    for (const layerId of [CIRCLE_LAYER_ID, LABEL_LAYER_ID]) {
+      map.on('mouseenter', layerId, handleEnter)
+      map.on('mouseleave', layerId, handleLeave)
+      map.on('click', layerId, handleClick)
+    }
 
     mapRef.current = map
     hoverPopupRef.current = hoverPopup
 
     return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      if (orbitRafRef.current !== null) {
+        cancelAnimationFrame(orbitRafRef.current)
+        orbitRafRef.current = null
+      }
       hoverPopup.remove()
-      markersRef.current.forEach((m) => m.remove())
-      markersRef.current = []
       map.remove()
       mapRef.current = null
       hoverPopupRef.current = null
     }
   }, [])
 
-  // Swap vector basemap style when theme changes
+  // Push GeoJSON updates into the GPU source
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    map.setStyle(STYLE_URLS[theme])
-  }, [theme])
+    const src = map.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined
+    if (src) {
+      src.setData(geoJSON)
+    }
+  }, [geoJSON])
+
+  // Animate 60 FPS GPU sonar ring whenever pulsingDevices receives new tokens
+  useEffect(() => {
+    for (const id of Object.keys(prevPulseTokensRef.current)) {
+      if (!(id in pulsingDevices)) {
+        delete prevPulseTokensRef.current[id]
+      }
+    }
+    const now = performance.now()
+    let hasNew = false
+    for (const [id, token] of Object.entries(pulsingDevices)) {
+      if (prevPulseTokensRef.current[id] !== token) {
+        prevPulseTokensRef.current[id] = token
+        pulseStartsRef.current[id] = now
+        hasNew = true
+      }
+    }
+    if (!hasNew || rafRef.current !== null) return
+
+    const step = (ts: number) => {
+      for (const [id, start] of Object.entries(pulseStartsRef.current)) {
+        if (ts - start >= PULSE_DURATION_MS) {
+          delete pulseStartsRef.current[id]
+        }
+      }
+
+      const map = mapRef.current
+      const src = map?.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined
+      if (src) {
+        src.setData(buildGeoJSON(devicesRef.current, focusedRef.current, pulseStartsRef.current, ts))
+      }
+
+      if (Object.keys(pulseStartsRef.current).length > 0) {
+        rafRef.current = requestAnimationFrame(step)
+      } else {
+        rafRef.current = null
+      }
+    }
+
+    rafRef.current = requestAnimationFrame(step)
+  }, [pulsingDevices])
+
+  // Swap vector basemap style when theme or globe/flat projection changes
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    map.setStyle(STYLE_URLS[activeStyleTheme])
+  }, [activeStyleTheme])
 
   // Switch projection between 3D globe and flat mercator
   useEffect(() => {
+    if (projection !== 'globe') {
+      setIsOrbiting(false)
+    }
     const map = mapRef.current
     if (!map || !map.isStyleLoaded()) return
     map.setProjection({ type: projection })
   }, [projection])
 
-  // Render temperature pills
+  // Gentle 3D globe orbit when enabled
   useEffect(() => {
+    if (!isOrbiting || projection !== 'globe') {
+      if (orbitRafRef.current !== null) {
+        cancelAnimationFrame(orbitRafRef.current)
+        orbitRafRef.current = null
+      }
+      return
+    }
+
     const map = mapRef.current
-    const hoverPopup = hoverPopupRef.current
     if (!map) return
 
-    markersRef.current.forEach((m) => m.remove())
-    markersRef.current = []
-    hoverPopup?.remove()
+    let lastTs = performance.now()
+    const degreesPerSec = 8
 
-    devices.forEach((device) => {
-      const isFocused = device.id === focusedDeviceId
-      const isOffline = device.status === 'offline'
-      const isPulsing = !isOffline && Boolean(pulsingDevices[device.id])
-      const band = isOffline ? 'is-offline' : getTempBand(device.temperatureC)
+    const stopOnInteract = () => setIsOrbiting(false)
+    map.on('dragstart', stopOnInteract)
 
-      const wrapper = document.createElement('div')
-      wrapper.className = 'temp-marker-wrapper'
-      wrapper.innerHTML = isOffline
-        ? `
-          <div class="temp-marker is-offline ${isFocused ? 'is-focused' : ''}">
-            ${SKULL_SVG}
-            <span class="temp-marker-val">${device.id}</span>
-          </div>
-        `
-        : `
-          <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''} ${isPulsing ? 'is-pulsing' : ''}">
-            <span class="temp-marker-dot"></span>
-            <span class="temp-marker-name">${device.id}</span>
-            <span class="temp-marker-val">${device.temperatureC.toFixed(1)}°C</span>
-          </div>
-        `
+    const spin = (ts: number) => {
+      const dt = (ts - lastTs) / 1000
+      lastTs = ts
+      const c = map.getCenter()
+      const nextLng = ((c.lng + degreesPerSec * dt + 180) % 360) - 180
+      map.jumpTo({ center: [nextLng, c.lat] })
+      orbitRafRef.current = requestAnimationFrame(spin)
+    }
 
-      const locationLabel = device.country
-        ? `${device.locationName}, ${device.country}`
-        : device.locationName
-      const humidityLine =
-        typeof device.humidityPct === 'number'
-          ? ` · ${device.humidityPct.toFixed(1)}% RH`
-          : ''
+    orbitRafRef.current = requestAnimationFrame(spin)
 
-      wrapper.addEventListener('mouseenter', () => {
-        if (!hoverPopup) return
-        hoverPopup
-          .setLngLat([device.lng, device.lat])
-          .setHTML(
-            `<div class="map-popup">
-              <div class="map-popup-loc">${locationLabel}</div>
-              <div class="map-popup-meta">ID: <strong>${device.id}</strong></div>
-              <div class="map-popup-temp">${device.temperatureC.toFixed(1)}°C${humidityLine}</div>
-              <div class="map-popup-hint">Click to show history</div>
-            </div>`,
-          )
-          .addTo(map)
-      })
-
-      wrapper.addEventListener('mouseleave', () => {
-        hoverPopup?.remove()
-      })
-
-      wrapper.addEventListener('click', (e) => {
-        e.stopPropagation()
-        hoverPopup?.remove()
-        onSelectDevice(device.id)
-      })
-
-      const marker = new maplibregl.Marker({ element: wrapper, anchor: 'center' })
-        .setLngLat([device.lng, device.lat])
-        .addTo(map)
-
-      markersRef.current.push(marker)
-    })
-  }, [devices, focusedDeviceId, pulsingDevices, onSelectDevice])
+    return () => {
+      map.off('dragstart', stopOnInteract)
+      if (orbitRafRef.current !== null) {
+        cancelAnimationFrame(orbitRafRef.current)
+        orbitRafRef.current = null
+      }
+    }
+  }, [isOrbiting, projection])
 
   // Fit bounds when selectedLocations changes
   useEffect(() => {
@@ -228,5 +451,31 @@ export function WorldMap({
     }
   }, [focusedDeviceId])
 
-  return <div ref={containerRef} className="world-map" aria-label="Global temperature map" />
+  return (
+    <div className={`world-map-wrap ${projection === 'globe' ? 'is-globe' : ''}`}>
+      <div ref={containerRef} className="world-map" aria-label="Global temperature map" />
+      {projection === 'globe' && (
+        <button
+          type="button"
+          className={`orbit-toggle-btn ${isOrbiting ? 'is-active' : ''}`}
+          onClick={() => setIsOrbiting((prev) => !prev)}
+          aria-label={isOrbiting ? 'Pause globe orbit' : 'Start globe orbit'}
+          title={isOrbiting ? 'Pause Orbit' : 'Orbit Globe'}
+        >
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.5" stroke="currentColor" strokeWidth="1.8" />
+            <ellipse
+              cx="12"
+              cy="12"
+              rx="10"
+              ry="4.2"
+              transform="rotate(-24 12 12)"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            />
+          </svg>
+        </button>
+      )}
+    </div>
+  )
 }

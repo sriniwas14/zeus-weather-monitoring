@@ -112,7 +112,7 @@ export async function fetchActiveDevices(
 }
 
 export function subscribeLiveReadings(
-  onReading: (device: Device) => void,
+  onReadings: (devices: Device[]) => void,
   deviceId?: string,
 ): () => void {
   const url = deviceId
@@ -120,22 +120,39 @@ export function subscribeLiveReadings(
     : `${API_BASE}/api/live`
   const source = new EventSource(url)
 
-  const handleReading = (event: MessageEvent<string>) => {
+  const handleBatch = (event: MessageEvent<string>) => {
     try {
-      const parsed = JSON.parse(event.data) as BackendDevicePayload
-      const normalized = normalizeDevice(parsed)
-      if (normalized) {
-        onReading(normalized)
+      const parsed = JSON.parse(event.data) as BackendDevicePayload[]
+      if (!Array.isArray(parsed)) return
+      const normalized = parsed
+        .map(normalizeDevice)
+        .filter((d): d is Device => d !== null)
+      if (normalized.length > 0) {
+        onReadings(normalized)
       }
     } catch {
       // Ignore malformed SSE frames
     }
   }
 
-  source.addEventListener('reading', handleReading as EventListener)
+  const handleSingle = (event: MessageEvent<string>) => {
+    try {
+      const parsed = JSON.parse(event.data) as BackendDevicePayload
+      const normalized = normalizeDevice(parsed)
+      if (normalized) {
+        onReadings([normalized])
+      }
+    } catch {
+      // Ignore malformed SSE frames
+    }
+  }
+
+  source.addEventListener('readings', handleBatch as EventListener)
+  source.addEventListener('reading', handleSingle as EventListener)
 
   return () => {
-    source.removeEventListener('reading', handleReading as EventListener)
+    source.removeEventListener('readings', handleBatch as EventListener)
+    source.removeEventListener('reading', handleSingle as EventListener)
     source.close()
   }
 }

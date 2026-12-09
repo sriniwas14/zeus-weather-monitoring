@@ -2,7 +2,6 @@ package ingestor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	json "github.com/goccy/go-json"
 	"github.com/zeus-monitoring/backend/internal/db"
 	"github.com/zeus-monitoring/backend/internal/geo"
 	"github.com/zeus-monitoring/backend/internal/live"
@@ -119,8 +119,21 @@ func NewTemperatureIngestor(store db.ReadingStore, logger *slog.Logger, opts Opt
 	}
 }
 
-// Start launches the worker pool. Workers run until Stop is called and the queue is drained.
+// Start pre-warms the device ID cache and launches the worker pool.
+// Workers run until Stop is called and the queue is drained.
 func (i *TemperatureIngestor) Start() {
+	ctx, cancel := context.WithTimeout(context.Background(), i.opts.WriteTimeout)
+	if existing, err := i.store.LoadAllDeviceIDs(ctx); err != nil {
+		i.logger.Warn("failed to pre-warm device cache", "error", err)
+	} else if len(existing) > 0 {
+		i.cacheMu.Lock()
+		for extID, id := range existing {
+			i.deviceCache[extID] = id
+		}
+		i.cacheMu.Unlock()
+	}
+	cancel()
+
 	for w := 0; w < i.opts.Workers; w++ {
 		i.wg.Add(1)
 		go i.runWorker(w)
