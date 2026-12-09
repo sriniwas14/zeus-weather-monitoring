@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchActiveDevices, subscribeLiveReadings, type TimeRangeFilter } from './api/devices'
+import { fetchActiveDevices, setDevicePower, subscribeLiveReadings, type TimeRangeFilter } from './api/devices'
 import { DeviceDetailDialog } from './components/DeviceDetailDialog'
 import { DeviceSidebar } from './components/DeviceSidebar'
 import { LocationToolbar } from './components/LocationToolbar'
@@ -18,6 +18,7 @@ export function App() {
   const [toTime, setToTime] = useState('')
   const [activePreset, setActivePreset] = useState<string | null>(null)
   const [pulsingDevices, setPulsingDevices] = useState<Record<string, number>>({})
+  const [pendingPowerIds, setPendingPowerIds] = useState<Record<string, boolean>>({})
   const pulseTimersRef = useRef<Record<string, number>>({})
 
   const timeRange = useMemo<TimeRangeFilter>(() => {
@@ -150,6 +151,28 @@ export function App() {
     setFocusedDeviceId(null)
   }
 
+  async function handleTogglePower(deviceId: string, nextEnabled: boolean) {
+    setPendingPowerIds((prev) => ({ ...prev, [deviceId]: true }))
+    try {
+      await setDevicePower(deviceId, nextEnabled)
+      setDevices((prev) =>
+        prev.map((d) =>
+          d.id === deviceId
+            ? { ...d, status: nextEnabled ? 'active' : 'offline' }
+            : d,
+        ),
+      )
+    } catch (err) {
+      console.error('Failed to toggle device power:', err)
+    } finally {
+      setPendingPowerIds((prev) => {
+        const next = { ...prev }
+        delete next[deviceId]
+        return next
+      })
+    }
+  }
+
   const dialogDevice = useMemo(
     () => devices.find((d) => d.id === dialogDeviceId) ?? null,
     [devices, dialogDeviceId],
@@ -214,10 +237,12 @@ export function App() {
       <DeviceSidebar
         devices={visibleDevices}
         focusedDeviceId={focusedDeviceId}
+        pendingPowerIds={pendingPowerIds}
         onSelectDevice={(id) => {
           setFocusedDeviceId(id)
           setDialogDeviceId(id)
         }}
+        onTogglePower={handleTogglePower}
       />
 
       <DeviceDetailDialog

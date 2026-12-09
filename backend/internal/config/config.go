@@ -16,6 +16,7 @@ type Config struct {
 	MQTTNamespace        string
 	MQTTConnectionTopic  string
 	MQTTTemperatureTopic string
+	MQTTOrderTopic       string
 	IngestWorkers        int
 	IngestQueueSize      int
 	IngestBatchSize      int
@@ -32,6 +33,7 @@ func Load() Config {
 		MQTTNamespace:        getEnv("MQTT_NAMESPACE", "zeus"),
 		MQTTConnectionTopic:  getEnv("MQTT_CONNECTION_TOPIC", "connection"),
 		MQTTTemperatureTopic: getEnv("MQTT_TEMPERATURE_TOPIC", "temperature"),
+		MQTTOrderTopic:       getEnv("MQTT_ORDER_TOPIC", "order"),
 		IngestWorkers:        getEnvInt("INGEST_WORKERS", 4),
 		IngestQueueSize:      getEnvInt("INGEST_QUEUE_SIZE", 4096),
 		IngestBatchSize:      getEnvInt("INGEST_BATCH_SIZE", 500),
@@ -47,6 +49,11 @@ func (c Config) ConnectionTopic() string {
 // TemperatureTopic returns the full MQTT temperature topic under MQTTNamespace.
 func (c Config) TemperatureTopic() string {
 	return BuildTopic(c.MQTTNamespace, c.MQTTTemperatureTopic)
+}
+
+// OrderTopic returns the full MQTT order/command topic under MQTTNamespace.
+func (c Config) OrderTopic() string {
+	return BuildTopic(c.MQTTNamespace, c.MQTTOrderTopic)
 }
 
 // BuildTopic joins an optional namespace and topic path with normalized slashes.

@@ -35,3 +35,11 @@ func SubscribeAll(client *mosquitto.Client, topics []string) error {
 	}
 	return nil
 }
+
+// Publish sends data to topic with QoS 1.
+func Publish(client *mosquitto.Client, topic string, data []byte) error {
+	if _, err := client.Publish(topic, data, mosquitto.OptAtLeastOnce()); err != nil {
+		return fmt.Errorf("publish %q: %w", topic, err)
+	}
+	return nil
+}

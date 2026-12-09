@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,6 +39,12 @@ type temperaturePayload struct {
 	Location     locationPayload `json:"location"`
 }
 
+type orderPayload struct {
+	DeviceID string `json:"device_id"`
+	Command  string `json:"command"`
+	Enabled  *bool  `json:"enabled"`
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg := config.Load()
@@ -66,14 +73,42 @@ func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, devi
 	defer wg.Done()
 
 	state := sim.NewDeterministicSensorState(deviceID)
+	var enabled atomic.Bool
+	enabled.Store(true)
 
+	orderTopic := cfg.OrderTopic()
 	opts := mqtt.NewClientOptions().
 		AddBroker(cfg.MQTTBroker).
 		SetClientID(deviceID).
 		SetAutoReconnect(true).
 		SetConnectRetry(true).
 		SetConnectRetryInterval(2 * time.Second).
-		SetKeepAlive(30 * time.Second)
+		SetKeepAlive(30 * time.Second).
+		SetOnConnectHandler(func(c mqtt.Client) {
+			tok := c.Subscribe(orderTopic, 1, func(_ mqtt.Client, msg mqtt.Message) {
+				var order orderPayload
+				if err := json.Unmarshal(msg.Payload(), &order); err != nil {
+					return
+				}
+				if order.DeviceID != deviceID {
+					return
+				}
+				next := enabled.Load()
+				if order.Enabled != nil {
+					next = *order.Enabled
+				} else if order.Command == "turn_on" {
+					next = true
+				} else if order.Command == "turn_off" {
+					next = false
+				}
+				enabled.Store(next)
+				logger.Info("device order applied", "device_id", deviceID, "enabled", next)
+			})
+			tok.Wait()
+			if err := tok.Error(); err != nil {
+				logger.Warn("failed to subscribe to order topic", "device_id", deviceID, "topic", orderTopic, "error", err)
+			}
+		})
 
 	client := mqtt.NewClient(opts)
 	if err := connectWithContext(ctx, client); err != nil {
@@ -114,6 +149,9 @@ func runDevice(ctx context.Context, logger *slog.Logger, cfg config.Config, devi
 		case <-ouTicker.C:
 			state.Tick()
 		case <-pingTicker.C:
+			if !enabled.Load() {
+				continue
+			}
 			if err := publishReading(client, cfg, deviceID, state); err != nil {
 				logger.Warn("failed to publish temperature reading", "device_id", deviceID, "topic", cfg.TemperatureTopic(), "error", err)
 				continue

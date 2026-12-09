@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -99,7 +100,14 @@ func main() {
 
 	mux := http.NewServeMux()
 	healthCtrl := controllers.NewHealthController(pool)
-	devicesCtrl := controllers.NewDevicesController(queryStore)
+	var orderPub controllers.CommandPublisher
+	if mqttClient != nil {
+		orderPub = &mqttOrderPublisher{
+			client: mqttClient,
+			topic:  cfg.OrderTopic(),
+		}
+	}
+	devicesCtrl := controllers.NewDevicesController(queryStore, orderPub)
 	liveCtrl := controllers.NewLiveController(liveHub)
 	routes.Register(mux, healthCtrl, devicesCtrl, liveCtrl)
 
@@ -147,4 +155,26 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("http server shutdown error", "error", err)
 	}
+}
+
+type mqttOrderPublisher struct {
+	client *mosquitto.Client
+	topic  string
+}
+
+func (p *mqttOrderPublisher) PublishOrder(deviceID string, enabled bool) error {
+	cmd := "turn_off"
+	if enabled {
+		cmd = "turn_on"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"device_id": deviceID,
+		"command":   cmd,
+		"enabled":   enabled,
+		"timestamp": time.Now().UTC(),
+	})
+	if err != nil {
+		return err
+	}
+	return mqtt.Publish(p.client, p.topic, payload)
 }

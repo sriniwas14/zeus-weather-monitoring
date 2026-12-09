@@ -3,7 +3,9 @@ import type { Device } from '../types/device'
 interface DeviceSidebarProps {
   devices: Device[]
   focusedDeviceId: string | null
+  pendingPowerIds?: Record<string, boolean>
   onSelectDevice: (deviceId: string) => void
+  onTogglePower: (deviceId: string, nextEnabled: boolean) => void
 }
 
 function getTempTone(tempC: number): string {
@@ -16,7 +18,9 @@ function getTempTone(tempC: number): string {
 export function DeviceSidebar({
   devices,
   focusedDeviceId,
+  pendingPowerIds,
   onSelectDevice,
+  onTogglePower,
 }: DeviceSidebarProps) {
   return (
     <aside className="device-sidebar" aria-label="Active devices">
@@ -32,12 +36,20 @@ export function DeviceSidebar({
           devices.map((device) => {
             const isFocused = device.id === focusedDeviceId
             const isOffline = device.status === 'offline'
+            const isPending = Boolean(pendingPowerIds?.[device.id])
             return (
-              <button
+              <div
                 key={device.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 className={`device-card ${isFocused ? 'is-focused' : ''} ${isOffline ? 'is-offline' : ''}`}
                 onClick={() => onSelectDevice(device.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelectDevice(device.id)
+                  }
+                }}
               >
                 <div className="device-card-top">
                   <span className="device-id">
@@ -59,12 +71,25 @@ export function DeviceSidebar({
                     {device.temperatureC.toFixed(1)}°C
                   </span>
                 </div>
-                <div className="device-location">
-                  {device.locationName}
-                  {device.country ? `, ${device.country}` : ''}
-                  {typeof device.humidityPct === 'number' ? ` · ${device.humidityPct.toFixed(1)}% RH` : ''}
+                <div className="device-card-bottom">
+                  <div className="device-location">
+                    {device.locationName}
+                    {device.country ? `, ${device.country}` : ''}
+                    {typeof device.humidityPct === 'number' ? ` · ${device.humidityPct.toFixed(1)}% RH` : ''}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    className={`power-toggle-btn ${isOffline ? 'is-off' : 'is-on'}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onTogglePower(device.id, isOffline)
+                    }}
+                  >
+                    {isOffline ? 'Turn On' : 'Turn Off'}
+                  </button>
                 </div>
-              </button>
+              </div>
             )
           })
         )}

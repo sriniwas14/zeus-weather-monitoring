@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,14 +14,20 @@ import (
 	"github.com/zeus-monitoring/backend/internal/utils"
 )
 
-// DevicesController serves REST queries for device snapshots and historical sensor readings.
+// CommandPublisher publishes device power commands (e.g. over MQTT).
+type CommandPublisher interface {
+	PublishOrder(deviceID string, enabled bool) error
+}
+
+// DevicesController serves REST queries and power commands for devices.
 type DevicesController struct {
-	store db.QueryStore
+	store  db.QueryStore
+	cmdPub CommandPublisher
 }
 
 // NewDevicesController constructs a DevicesController.
-func NewDevicesController(store db.QueryStore) *DevicesController {
-	return &DevicesController{store: store}
+func NewDevicesController(store db.QueryStore, cmdPub CommandPublisher) *DevicesController {
+	return &DevicesController{store: store, cmdPub: cmdPub}
 }
 
 // ListDevices handles GET /devices and GET /api/devices.
@@ -76,6 +83,48 @@ func (c *DevicesController) ListReadings(w http.ResponseWriter, r *http.Request)
 	utils.WriteJSON(w, http.StatusOK, map[string]any{
 		"readings": readings,
 		"count":    len(readings),
+	})
+}
+
+type setPowerRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// SetPower handles POST /devices/{id}/power and POST /api/devices/{id}/power.
+func (c *DevicesController) SetPower(w http.ResponseWriter, r *http.Request) {
+	deviceID := strings.TrimSpace(r.PathValue("id"))
+	if deviceID == "" {
+		utils.WriteError(w, http.StatusBadRequest, "device id is required")
+		return
+	}
+
+	var req setPowerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, "invalid json payload")
+		return
+	}
+	if req.Enabled == nil {
+		utils.WriteError(w, http.StatusBadRequest, "enabled field is required")
+		return
+	}
+	if c.cmdPub == nil {
+		utils.WriteError(w, http.StatusServiceUnavailable, "mqtt publisher unavailable")
+		return
+	}
+
+	if err := c.cmdPub.PublishOrder(deviceID, *req.Enabled); err != nil {
+		utils.WriteError(w, http.StatusBadGateway, "failed to publish device order")
+		return
+	}
+
+	cmd := "turn_off"
+	if *req.Enabled {
+		cmd = "turn_on"
+	}
+	utils.WriteJSON(w, http.StatusOK, map[string]any{
+		"device_id": deviceID,
+		"enabled":   *req.Enabled,
+		"command":   cmd,
 	})
 }
 

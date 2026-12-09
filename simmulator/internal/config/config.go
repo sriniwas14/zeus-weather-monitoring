@@ -15,6 +15,7 @@ type Config struct {
 	MQTTNamespace        string
 	MQTTConnectionTopic  string
 	MQTTTemperatureTopic string
+	MQTTOrderTopic       string
 	DeviceID             string
 	DeviceType           string
 	PingDuration         time.Duration
@@ -33,6 +34,7 @@ func Load() Config {
 		MQTTNamespace:        getEnv("MQTT_NAMESPACE", "zeus"),
 		MQTTConnectionTopic:  getEnv("MQTT_CONNECTION_TOPIC", "connection"),
 		MQTTTemperatureTopic: getEnv("MQTT_TEMPERATURE_TOPIC", "temperature"),
+		MQTTOrderTopic:       getEnv("MQTT_ORDER_TOPIC", "order"),
 		DeviceID:             getEnv("SIMMIULATOR_DEVICE_ID", ""),
 		DeviceType:           getEnv("SIMMIULATOR_DEVICE_TYPE", "temperature-humidity-simulator"),
 		PingDuration:         time.Duration(pingSeconds) * time.Second,
@@ -61,6 +63,11 @@ func (c Config) ConnectionTopic() string {
 // TemperatureTopic returns the full MQTT temperature telemetry topic.
 func (c Config) TemperatureTopic() string {
 	return BuildTopic(c.MQTTNamespace, c.MQTTTemperatureTopic)
+}
+
+// OrderTopic returns the full MQTT order/command topic.
+func (c Config) OrderTopic() string {
+	return BuildTopic(c.MQTTNamespace, c.MQTTOrderTopic)
 }
 
 // BuildTopic joins an optional namespace and topic path with normalized slashes.

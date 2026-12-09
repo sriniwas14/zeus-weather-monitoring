@@ -32,6 +32,19 @@ func (m *mockQueryStore) ListReadings(_ context.Context, filter db.QueryFilter) 
 	return m.readings, nil
 }
 
+type mockOrderPublisher struct {
+	lastDeviceID string
+	lastEnabled  bool
+	calls        int
+}
+
+func (m *mockOrderPublisher) PublishOrder(deviceID string, enabled bool) error {
+	m.lastDeviceID = deviceID
+	m.lastEnabled = enabled
+	m.calls++
+	return nil
+}
+
 func TestHealthRoute(t *testing.T) {
 	mux := http.NewServeMux()
 	healthCtrl := controllers.NewHealthController(nil)
@@ -94,7 +107,8 @@ func TestDevicesAndReadingsRoutes(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
-	routes.Register(mux, controllers.NewHealthController(nil), controllers.NewDevicesController(store), nil)
+	orderPub := &mockOrderPublisher{}
+	routes.Register(mux, controllers.NewHealthController(nil), controllers.NewDevicesController(store, orderPub), nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/devices?device_id=sensor-001,sensor-002&status=active&min_temp=10&max_temp=30&min_lat=10&max_lat=20&limit=50", nil)
 	rec := httptest.NewRecorder()
@@ -134,6 +148,23 @@ func TestDevicesAndReadingsRoutes(t *testing.T) {
 	mux.ServeHTTP(recBad, reqBad)
 	if recBad.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid status, got %d", recBad.Code)
+	}
+
+	reqPower := httptest.NewRequest(http.MethodPost, "/api/devices/sim-1/power", strings.NewReader(`{"enabled":false}`))
+	recPower := httptest.NewRecorder()
+	mux.ServeHTTP(recPower, reqPower)
+	if recPower.Code != http.StatusOK {
+		t.Fatalf("expected 200 for power toggle, got %d: %s", recPower.Code, recPower.Body.String())
+	}
+	if orderPub.calls != 1 || orderPub.lastDeviceID != "sim-1" || orderPub.lastEnabled {
+		t.Fatalf("unexpected order publish call: %+v", orderPub)
+	}
+
+	reqPowerBad := httptest.NewRequest(http.MethodPost, "/api/devices/sim-1/power", strings.NewReader(`{}`))
+	recPowerBad := httptest.NewRecorder()
+	mux.ServeHTTP(recPowerBad, reqPowerBad)
+	if recPowerBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing enabled, got %d", recPowerBad.Code)
 	}
 }
 

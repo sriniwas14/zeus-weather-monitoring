@@ -139,3 +139,14 @@ export function subscribeLiveReadings(
     source.close()
   }
 }
+
+export async function setDevicePower(deviceId: string, enabled: boolean): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/devices/${encodeURIComponent(deviceId)}/power`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  })
+  if (!res.ok) {
+    throw new Error(`Failed to toggle device power (${res.status})`)
+  }
+}

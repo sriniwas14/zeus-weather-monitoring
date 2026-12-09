@@ -136,6 +136,7 @@ export function WorldMap({
         : `
           <div class="temp-marker ${band} ${isFocused ? 'is-focused' : ''} ${isPulsing ? 'is-pulsing' : ''}">
             <span class="temp-marker-dot"></span>
+            <span class="temp-marker-name">${device.id}</span>
             <span class="temp-marker-val">${device.temperatureC.toFixed(1)}°C</span>
           </div>
         `
